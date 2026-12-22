@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.4.3-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.5.0-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.4.3-linux-x86_64.run
+bash Steam-Recording-Studio-v0.5.0-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -35,7 +35,7 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 ## Tested environments
 
 - **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The release build runs in a Debian Bookworm container with Python 3.13 and PySide6 6.10.2. The 0.4.3 checks used generated footage, including audio with known pauses. The installer checks covered an upgrade from 0.4.2 in a temporary data directory, desktop entry and icon validation, and uninstall.
-- **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. Testing on a Windows desktop with a real Steam library is still needed.
+- **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. A Windows tester played real Steam recordings in 0.4.3 and reported intermittent stalls. The recovery changes in 0.5.0 still need verification on a Windows desktop.
 
 ## Make a clip
 
@@ -106,11 +106,19 @@ Webhook URLs grant posting access. Keep them out of screenshots and issue report
 
 ## Picture and preview
 
-Move the pointer over the video and click the bottom-right fullscreen button, or press **F11**. Press **Esc** to return to the editor.
+Move the pointer over the video and click the bottom-right fullscreen button, or press **F11**. Move the mouse to reveal the fullscreen scrubber. Click or drag to seek across the recording, or hold Shift while dragging for finer control. The controls hide after two seconds of inactivity. Press **Esc** to return to the editor.
 
 Open **Color** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
 
-Open **Crop** and enable **Vertical 9:16** for a single portrait canvas across the export. In **Frame crop**, drag the box to position it. Hold Shift to lock movement to one axis. Drag a corner or edge to resize it, or use the crop zoom slider. **Center** repositions the frame. **Full size** restores the largest 9:16 crop. Choose **Entire recording** to set the default or choose a section to override it.
+Open **Crop** and enable **Vertical 9:16** for a single portrait canvas across the export. In **Frame crop**, drag the box to position it. Hold Shift to lock movement to one axis. Drag a corner or edge to resize it, or use the crop zoom slider. **Center** repositions the frame. **Full size** fits the largest crop for the current layout. Choose **Entire recording** to set the default or choose a section to override it.
+
+Open **Layout** to see the source and portrait output side by side. The cyan outline follows the main crop and its keyframes.
+
+- **Single crop** is the default.
+- **Overlay** lets you draw a rectangle around a detail such as an ammo counter. Move and resize the gold box on the source to change what you see. Drag it in the portrait preview to place or scale it.
+- **Stacked** fills a second panel with the detail. Drag the divider to adjust the split, or move the panel above or below the main shot. Each panel crops to fill its space without stretching.
+
+**Apply layout** saves the arrangement as one undoable change. Both views play the same frame. The detail stays in a fixed source position within the section. Use **Frame crop** to reframe the main shot, or **Use global layout** to remove a section's layout override.
 
 ### Animate a crop
 
@@ -148,6 +156,8 @@ Press **F1** to search the full list by action or key.
 
 Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol to jump and pause. The arrows skip screenshots unless **Screenshots** is checked. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
 
+Middle-click a section in the list or choose **Zoom to section** from its context menu to fit that section with a little room on either side.
+
 The slim bar above the ruler shows which part of the recording is visible. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
 
 ## Storage and troubleshooting
@@ -158,7 +168,7 @@ Edits and settings are JSON files in `$XDG_CONFIG_HOME/steam-recording-studio` (
 
 The editor compares the timeline origin and fragment names, start times, sizes, file IDs and timestamps for every track. This metadata check avoids rereading gigabytes of video. If footage was removed, replaced or cannot be verified, the editor opens without applying old cuts. Older saves without fragment metadata are also treated as unverified. Look for an `.unverified-*.json` backup alongside the edit.
 
-For seeking, the editor temporarily remuxes about a minute of source fragments at a time without re-encoding them. Large jumps may take a moment. Frame stepping uses presentation timestamps when available. If Steam has deleted fragments in the middle of a recording, the editor reports the gap and skips that recording.
+For seeking, the editor temporarily remuxes about a minute of source fragments at a time without re-encoding them. The editor prepares the next minute ahead of time. A large jump or a switch between minutes can still cause a short pause. If frames stop arriving during playback, the player tries to resume and then reloads the current minute. If recovery fails, press **Play** to retry. Frame stepping uses presentation timestamps when available. If Steam has deleted fragments in the middle of a recording, the editor reports the gap and skips that recording.
 
 ## Run from source
 
