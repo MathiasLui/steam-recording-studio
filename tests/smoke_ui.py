@@ -76,6 +76,20 @@ def exercise(window):
     window.highlight(-1)
     yield lambda: not window.switching and abs(window.source_position() - 5) < 0.065
     assert window.player.PlaybackState.PlayingState not in states
+    QTest.mouseMove(window.video.native, QPoint(40, 40))
+    yield lambda: window.video.fullscreen_button.isVisible()
+    window.video.fullscreen_button.click()
+    yield lambda: window.isFullScreen()
+    assert window.pages.currentWidget() is window.video
+    QTest.keyClick(window, Qt.Key_Escape)
+    yield lambda: not window.isFullScreen()
+    assert window.video_layout.indexOf(window.video) >= 0
+    QTest.keyClick(window, Qt.Key_F11)
+    assert window.isFullScreen()
+    window.video.fullscreen_button.click()
+    assert not window.isFullScreen()
+    QTest.mouseMove(window.timeline, QPoint(50, 45))
+    yield lambda: not window.video.fullscreen_button.isVisible()
     assert window.video.videoSink().videoFrame().isValid()
     window.set_source_position(30.25, False)
     yield lambda: abs(window.source_position() - 30.25) < 0.065

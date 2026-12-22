@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSplitter,
+    QStackedWidget,
     QTabBar,
     QVBoxLayout,
     QWidget,
@@ -308,7 +309,9 @@ class MainWindow(QMainWindow):
 
     def build_ui(self):
         root = QWidget()
-        self.setCentralWidget(root)
+        self.pages = QStackedWidget()
+        self.setCentralWidget(self.pages)
+        self.pages.addWidget(root)
         outer = QVBoxLayout(root)
         outer.setContentsMargins(16, 10, 12, 8)
         outer.setSpacing(9)
@@ -431,6 +434,8 @@ class MainWindow(QMainWindow):
         content.addLayout(top)
         self.player.setVideoOutput(self.video.native)
         self.video.videoSink().videoFrameChanged.connect(self.first_frame)
+        self.video_layout = content
+        self.video.fullscreenRequested.connect(self.toggle_fullscreen)
         content.addWidget(self.video, 1)
         self.notice = label('', 'subtitle')
         self.notice.setWordWrap(True)
@@ -573,6 +578,29 @@ class MainWindow(QMainWindow):
         bottom.addWidget(button('Play edit', self.preview_edit))
         content.addLayout(bottom)
         split.addWidget(center)
+
+    def toggle_fullscreen(self):
+        if self.pages.currentWidget() is self.video:
+            self.leave_fullscreen()
+            return
+        self.previous_state = self.windowState()
+        self.video_index = self.video_layout.indexOf(self.video)
+        self.pages.addWidget(self.video)
+        self.pages.setCurrentWidget(self.video)
+        self.statusBar().hide()
+        self.showFullScreen()
+        self.video.set_fullscreen(True)
+
+    def leave_fullscreen(self):
+        if self.pages.currentWidget() is not self.video:
+            return
+        self.pages.removeWidget(self.video)
+        self.video_layout.insertWidget(self.video_index, self.video, 1)
+        self.video.show()
+        self.statusBar().show()
+        self.setWindowState(self.previous_state)
+        self.video.set_fullscreen(False)
+        self.timeline.setFocus()
 
     def build_export(self, split):
         scroll = QScrollArea()

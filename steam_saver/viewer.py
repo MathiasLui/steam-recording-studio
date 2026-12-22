@@ -1,6 +1,6 @@
 """Native playback at fit, with a shared zoomable canvas for inspection and comparison."""
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QShortcut, QWindow
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .edit import portrait_box
+from .widgets import icon, tool
 
 
 class Canvas(QWidget):
@@ -271,6 +272,8 @@ class Canvas(QWidget):
 
 
 class Viewer(QWidget):
+    fullscreenRequested = Signal()
+
     def __init__(self):
         super().__init__()
         self.stack = QStackedLayout(self)
@@ -281,6 +284,18 @@ class Viewer(QWidget):
         self.stack.addWidget(self.canvas)
         self.canvas.zoomChanged.connect(self.sync)
         self.videoSink().videoFrameChanged.connect(self.frame)
+        self.fullscreen_button = tool('fullscreen', 'Fullscreen  ·  F11', self.fullscreenRequested.emit)
+        self.fullscreen_button.setParent(self)
+        self.fullscreen_button.setFocusPolicy(Qt.NoFocus)
+        self.fullscreen_button.setStyleSheet(
+            'QPushButton {background:rgba(13,22,32,220);border:1px solid #547182;border-radius:5px;} QPushButton:hover {background:#206575;}'
+        )
+        self.fullscreen_button.hide()
+        self.hide_timer = QTimer(self, singleShot=True, interval=1000)
+        self.hide_timer.timeout.connect(self.hide_overlay)
+        self.setMouseTracking(True)
+        self.canvas.installEventFilter(self)
+        self.native.setMouseTracking(True)
         self.native.installEventFilter(self)
         # Native video surfaces may receive the wheel before their parent widget.
         for child in self.native.findChildren(QWindow):
@@ -291,8 +306,43 @@ class Viewer(QWidget):
     def videoSink(self):
         return self.native.videoSink()
 
+    def set_fullscreen(self, active):
+        self.fullscreen_button.setIcon(icon('exit-fullscreen' if active else 'fullscreen'))
+        title = 'Exit fullscreen  ·  Esc' if active else 'Fullscreen  ·  F11'
+        self.fullscreen_button.setToolTip(title)
+        self.fullscreen_button.setAccessibleName(title)
+        self.show_overlay()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fullscreen_button.move(12, max(0, self.height() - 42))
+
+    def show_overlay(self):
+        if self.fullscreen_button.isHidden():
+            self.fullscreen_button.show()
+            self.sync()
+            self.fullscreen_button.raise_()
+        self.hide_timer.start()
+
+    def hide_overlay(self):
+        if self.fullscreen_button.underMouse():
+            self.hide_timer.start()
+        else:
+            self.fullscreen_button.hide()
+            self.sync()
+
+    def enterEvent(self, e):
+        self.show_overlay()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hide_timer.start()
+        super().leaveEvent(e)
+
     def eventFilter(self, obj, e):
-        if e.type() == e.Type.Wheel:
+        if e.type() == e.Type.MouseMove and not e.buttons():
+            self.show_overlay()
+        if e.type() == e.Type.Wheel and obj is not self.canvas:
             self.canvas.wheelEvent(e)
             return True
         return super().eventFilter(obj, e)
@@ -303,7 +353,13 @@ class Viewer(QWidget):
             self.canvas.update()
 
     def sync(self):
-        if self.canvas.zoom > 1 or self.canvas.table or self.canvas.crop:
+        # Native video windows can obscure sibling controls on some platforms.
+        if (
+            self.canvas.zoom > 1
+            or self.canvas.table
+            or self.canvas.crop
+            or not self.fullscreen_button.isHidden()
+        ):
             self.stack.setCurrentWidget(self.canvas)
             self.frame(self.videoSink().videoFrame())
         else:

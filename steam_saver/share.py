@@ -127,7 +127,7 @@ class ShareDialog(QDialog):
         self.save = QPushButton('Save as…')
         self.rename = QPushButton('Rename…')
         self.forget = QPushButton('Forget')
-        self.review = QPushButton('Review…')
+        self.review = QPushButton('Review and post…')
         self.review.setObjectName('primary')
         self.save.clicked.connect(self.name_destination)
         self.rename.clicked.connect(self.name_destination)
@@ -139,7 +139,7 @@ class ShareDialog(QDialog):
         row.addWidget(self.review)
         panel.addLayout(row)
         help_label = QLabel(
-            'Review checks the server and asks before posting. Save as stores a named URL in your system keyring.'
+            'You’ll confirm the file and destination before posting. Save as stores a named URL in your system keyring.'
         )
         help_label.setObjectName('subtitle')
         help_label.setWordWrap(True)

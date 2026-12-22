@@ -21,6 +21,8 @@ def register(window):
     groups = {
         'Playback': [
             ('Play or pause', ('Space', 'K'), w.toggle_play),
+            ('Toggle fullscreen video', ('F11',), w.toggle_fullscreen),
+            ('Leave fullscreen video', ('Esc',), w.leave_fullscreen),
             ('Previous frame', ('Q', ','), lambda: w.step(-1)),
             ('Next frame', ('E', '.'), lambda: w.step(1)),
             ('Back 5 seconds', ('Left',), lambda: w.seek_by(-5)),
