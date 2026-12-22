@@ -80,7 +80,7 @@ Press **F1** to search the full list by action or key.
 | Step one frame backward or forward | Q / E |
 | Jump five seconds | Left / Right |
 | Previous or next highlight | Shift+Left / Shift+Right |
-| Change speed | [ / ] or Ctrl+wheel over the video |
+| Change speed | [ / ], − / + or Ctrl+wheel over the video |
 | Set selection start or end | I / O |
 | Keep only, add, remove | Ctrl+K / A / X |
 | Play selection or edit | P / Shift+P |
@@ -92,14 +92,6 @@ Press **F1** to search the full list by action or key.
 Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol or use the highlight arrows to jump and pause.
 
 The slim bar above the ruler shows which part of the recording is visible. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
-
-### Optional Blender controls
-
-Press **F1**, enable **Blender controls** and choose left or right click for selection. The gold outline marks the active grip or section. Left-drag still scrubs the blue track.
-
-- **G** grabs a selected grip or moves a whole section. **S** scales both ends around the center.
-- Hold **Shift** for smaller steps. Click the left mouse button or press **Enter** to apply. Right-click or press **Esc** to cancel.
-- **X** asks before removing the selected section or time range. The confirmation appears near the pointer. The window manager can affect its placement.
 
 ## Storage and troubleshooting
 

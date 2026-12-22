@@ -65,7 +65,7 @@ from .media import (
 from .shortcuts import ShortcutDialog, register
 from .timeline import GOLD, PURPLE, Overview, Timeline
 from .viewer import QualityDialog, Viewer
-from .widgets import Choice, SpeedBox, confirm_removal, icon, tool
+from .widgets import Choice, SpeedBox, icon, tool
 
 CRF_HINT = 'Compare quality for a sample size estimate. Choose File size limit for upload caps.'
 
@@ -733,8 +733,6 @@ class MainWindow(QMainWindow):
         recording = item.data(Qt.ItemDataRole.UserRole)
         if self.recording is recording:
             return
-        if self.timeline.transforming:
-            self.timeline.finish_transform(False)
         self.save_edit()
         self.save_timer.stop()
         self.seek_timer.stop()
@@ -756,7 +754,6 @@ class MainWindow(QMainWindow):
         self.history, self.future, self.edit = [], [], None
         self.hide_frame()
         self.timeline.active = -1
-        self.timeline.target = ('move', -1)
         self.timeline.drag = None
         self.timeline.sections = []
         self.timeline.markers = []
@@ -1059,8 +1056,6 @@ class MainWindow(QMainWindow):
             self.set_selection(a, b)
 
     def set_selection(self, a, b):
-        if not self.timeline.drag:
-            self.timeline.target = ('move', -1)
         if not self.edit:
             return
         a = max(0, min(a, self.edit.duration))
@@ -1248,25 +1243,6 @@ class MainWindow(QMainWindow):
                 self.preview_mode = None
                 self.update_edit()
 
-    def remove_shortcut(self):
-        if not self.edit:
-            return
-        if not self.timeline.blender:
-            self.cut_selection()
-            return
-        _, idx = self.timeline.target
-        section = 0 <= idx == self.timeline.active < len(self.timeline.sections)
-        bounds = self.timeline.sections[idx] if section else self.timeline.selection
-        message = (
-            f'Remove section {idx + 1} from the edit?'
-            if section
-            else 'Remove selected time from the edit?'
-        )
-        if confirm_removal(self, message):
-            with self.changing():
-                self.selection_changed(*bounds)
-                self.cut_selection()
-
     def full_recording(self):
         if (
             self.edit
@@ -1304,7 +1280,6 @@ class MainWindow(QMainWindow):
         with self.changing():
             self.timeline.active = index
             self.selection_changed(*self.timeline.sections[index])
-            self.timeline.target = 'move', index
             self.tabs.setCurrentIndex(0)
             self.cuts_list.setCurrentRow(index)
             if self.scope.currentIndex() > 0:
@@ -1377,7 +1352,6 @@ class MainWindow(QMainWindow):
             return
         kept = self.edit.kept()
         self.timeline.sections = kept
-        self.timeline.target = ('move', self.timeline.active)
         self.timeline.update()
         self.tabs.setTabText(0, f'Kept  {len(kept)}')
         self.tabs.setTabText(1, f'Excluded  {len(self.edit.excluded())}')
@@ -1573,15 +1547,9 @@ class MainWindow(QMainWindow):
         self.set_busy_controls()
         self.save_settings()
 
-    def configure_controls(self, blender, right_select):
-        self.timeline.configure(blender, right_select)
-        self.config.update(blender=blender, right_select=right_select)
-        self.save_settings()
-
     def restore_settings(self):
-        self.timeline.configure(
-            self.config.get('blender', False), self.config.get('right_select', False)
-        )
+        for obsolete in ('blender', 'right_select'):
+            self.config.pop(obsolete, None)
         for name, widget in self.choices.items():
             widget.blockSignals(True)
             value = self.config.get(name, widget.currentIndex())
@@ -1809,8 +1777,17 @@ class MainWindow(QMainWindow):
 
     def help(self):
         dialog = ShortcutDialog(self.bindings, getattr(self, 'scan_errors', []), self)
-        dialog.exec()
-        dialog.deleteLater()
+        shade = QWidget(self)
+        shade.setStyleSheet('background-color: rgba(0,0,0,105);')
+        shade.setGeometry(self.rect())
+        shade.show()
+        shade.raise_()
+        try:
+            dialog.exec()
+        finally:
+            shade.hide()
+            shade.deleteLater()
+            dialog.deleteLater()
 
     def closeEvent(self, event):
         self.hide_frame()

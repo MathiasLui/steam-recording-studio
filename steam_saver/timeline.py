@@ -2,8 +2,8 @@
 
 import math
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QPainter, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QPainter, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .edit import timecode
@@ -45,8 +45,6 @@ class Timeline(QWidget):
         self.offset = 0
         self.drag = None
         self.frame = 1 / 60
-        self.transforming = False
-        self.configure(False, False)
 
     @property
     def span(self):
@@ -136,19 +134,6 @@ class Timeline(QWidget):
         self.grips(p, a, b, DRAFT, CYAN)
         if 0 <= self.active < len(self.sections):
             self.grips(p, *self.sections[self.active], OUTPUT, GREEN)
-        if self.blender:
-            part, idx = self.target
-            if idx == -1 or 0 <= idx == self.active < len(self.sections):
-                a, b = self.selection if idx < 0 else self.sections[idx]
-                y = DRAFT if idx < 0 else OUTPUT
-                left, right = self.x(a), self.x(b)
-                if part == 'start':
-                    left, right = left - GRIP, left
-                elif part == 'end':
-                    left, right = right, right + GRIP
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QColor(GOLD))
-                p.drawRoundedRect(QRectF(left - 1, y - 1, right - left + 2, HEIGHT + 2), 3, 3)
         for t, kind, _ in self.markers:
             x = self.x(t)
             if not 16 <= x <= self.width() - 16:
@@ -207,64 +192,8 @@ class Timeline(QWidget):
             return 'move', idx
         return 'seek', -1
 
-    def configure(self, blender, right_select):
-        self.blender = blender
-        self.select_button = Qt.RightButton if blender and right_select else Qt.LeftButton
-        self.target = ('move', self.active)
-        self.update()
-
-    def begin_transform(self, scale=False):
-        if not self.blender or self.drag or not self.isEnabled():
-            return
-        action, index = self.target
-        if index >= 0 and (index != self.active or index >= len(self.sections)):
-            index, action = self.active if 0 <= self.active < len(self.sections) else -1, 'move'
-        self.index = index
-        self.original = self.working = self.sections[index] if index >= 0 else self.selection
-        self.saved_selection = self.selection
-        self.drag = 'scale' if scale else action
-        self.delta = 0
-        self.last_x = self.mapFromGlobal(QCursor.pos()).x()
-        self.editStarted.emit()
-        self.transforming = True
-        self.setFocus()
-        self.grabMouse(Qt.ClosedHandCursor)
-        self.show_preview()
-        self.hint.emit(
-            'Move mouse · Shift for fine control · Left click or Enter to apply · Right click or Esc to cancel'
-        )
-        self.update()
-
-    def finish_transform(self, accept):
-        self.transforming = False
-        self.releaseMouse()
-        if not accept:
-            if self.index >= 0:
-                self.sections[self.index] = self.original
-            self.selectionChanged.emit(*self.saved_selection)
-            self.working = self.original
-        self.finish_drag()
-        self.hint.emit('')
-
-    def event(self, event):
-        if getattr(self, 'transforming', False):
-            if event.type() == QEvent.ShortcutOverride:
-                event.accept()
-                return True
-            if event.type() == QEvent.KeyPress:
-                if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
-                    self.finish_transform(event.key() != Qt.Key_Escape)
-                return True
-            if event.type() in (QEvent.FocusOut, QEvent.WindowDeactivate, QEvent.Hide):
-                self.finish_transform(False)
-        return super().event(event)
-
     def mousePressEvent(self, event):
         button = event.button()
-        if self.transforming:
-            if button in (Qt.LeftButton, Qt.RightButton):
-                self.finish_transform(button == Qt.LeftButton)
-            return
         if self.drag:
             return
         x, y = event.position().toTuple()
@@ -277,24 +206,20 @@ class Timeline(QWidget):
         if (
             button == Qt.LeftButton
             and event.modifiers() & Qt.ShiftModifier
-            and (action not in ('start', 'end') or self.select_button != Qt.LeftButton)
+            and action not in ('start', 'end')
         ):
             self.editStarted.emit()
             self.drag, self.index = 'select', -1
             self.anchor = self.time(x)
-            self.target = ('move', -1)
-        elif action != 'seek' and button == self.select_button:
+        elif action != 'seek' and button == Qt.LeftButton:
             self.editStarted.emit()
             self.drag, self.index = action, index
             self.delta = 0
             self.original = self.working = self.selection if index < 0 else self.sections[index]
             if index >= 0:
                 self.sectionSelected.emit(index)
-            self.target = action, index
             self.setCursor(Qt.ClosedHandCursor)
             self.show_preview()
-            if self.blender:
-                self.hint.emit('G to grab · S to scale · X to remove')
         elif button == Qt.LeftButton:
             marker = self.marker_at(x, y)
             self.drag = 'seek'
@@ -358,10 +283,6 @@ class Timeline(QWidget):
             a = max(0, min(b - minimum, a + self.delta))
         elif self.drag == 'end':
             b = min(self.duration, max(a + minimum, b + self.delta))
-        elif self.drag == 'scale':
-            center = (a + b) / 2
-            radius = min(center, self.duration - center, max(minimum / 2, (b - a) / 2 + self.delta))
-            a, b = center - radius, center + radius
         elif self.drag == 'move':
             delta = max(-a, min(self.duration - b, self.delta))
             a, b = a + delta, b + delta
@@ -377,11 +298,9 @@ class Timeline(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if self.transforming or not self.drag:
+        if not self.drag:
             return
-        button = {'pan': Qt.MiddleButton, 'select': Qt.LeftButton, 'seek': Qt.LeftButton}.get(
-            self.drag, self.select_button
-        )
+        button = Qt.MiddleButton if self.drag == 'pan' else Qt.LeftButton
         if event.button() == button:
             self.finish_drag()
 

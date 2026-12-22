@@ -283,7 +283,9 @@ class QualityDialog(QDialog):
         if estimate:
             note = QLabel(estimate)
             note.setWordWrap(True)
-            layout.addWidget(note, 0, Qt.AlignLeft)
+            note.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+            note.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            layout.addWidget(note)
         bottom.addWidget(self.fullscreen)
         self.fullscreen.show()
         close = QPushButton('Close')

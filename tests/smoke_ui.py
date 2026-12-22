@@ -166,30 +166,14 @@ def exercise(window):
     dialog.show()
     dialog.search.setText('play or pause')
     assert not dialog.rows['Playback'][0].isHidden() and dialog.rows['Editing'][0].isHidden()
-    dialog.blender.setChecked(True)
-    dialog.select.setCurrentIndex(1)
-    assert timeline.blender and timeline.select_button == Qt.RightButton
-    assert json.loads(window.config_path.read_text())['right_select']
+    assert 'Blender' not in dialog.rows
     dialog.close()
     window.activateWindow()
     yield lambda: window.isActiveWindow()
     timeline.setFocus()
-    QTest.mouseClick(timeline, Qt.RightButton, Qt.NoModifier, QPoint(round(timeline.x(20)), OUTPUT + 6))
-    assert timeline.target == ('move', 0)
     QTest.keyClick(timeline, Qt.Key_G)
-    assert timeline.transforming and timeline.drag == 'move'
-    QTest.keyClick(timeline, Qt.Key_Escape)
-    assert not timeline.transforming
     QTest.keyClick(timeline, Qt.Key_S)
-    assert timeline.transforming and timeline.drag == 'scale'
-    QTest.keyClick(timeline, Qt.Key_Escape)
-    with patch('steam_saver.ui.confirm_removal', return_value=False):
-        window.remove_shortcut()
-    assert window.edit.kept() == [(10, 45)]
-    with patch('steam_saver.ui.confirm_removal', return_value=True):
-        window.remove_shortcut()
-    assert not window.edit.kept()
-    window.undo()
+    assert timeline.drag is None
     with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
         window.full_recording()
     assert window.edit.kept() == [(10, 45)]

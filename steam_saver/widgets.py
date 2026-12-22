@@ -63,7 +63,7 @@ class SpeedBox(QComboBox):
         for rate in (0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
             self.addItem(f'{rate:g}×', rate)
         self.setCurrentIndex(4)
-        self.setToolTip('Playback speed · Wheel here or Ctrl+wheel over the video · [ / ]')
+        self.setToolTip('Playback speed · Wheel here or Ctrl+wheel over the video · [ / ] or − / +')
 
     def step(self, direction):
         self.setCurrentIndex(max(0, min(self.count() - 1, self.currentIndex() + direction)))
@@ -78,27 +78,3 @@ class Choice(QComboBox):
 
     def wheelEvent(self, event):
         event.ignore()
-
-
-def confirm_removal(parent, message):
-    """Place the affirmative button under the pointer without warping it."""
-    from PySide6.QtGui import QCursor
-    from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
-
-    popup = QDialog(parent, Qt.Popup | Qt.FramelessWindowHint)
-    popup.setStyleSheet('QDialog {border: 1px solid #53677c;}')
-    layout = QVBoxLayout(popup)
-    layout.addWidget(QLabel(message))
-    row = QHBoxLayout()
-    yes, no = QPushButton('Yes'), QPushButton('No')
-    yes.setDefault(True)
-    yes.clicked.connect(popup.accept)
-    no.clicked.connect(popup.reject)
-    row.addWidget(yes)
-    row.addWidget(no)
-    layout.addLayout(row)
-    popup.adjustSize()
-    popup.move(QCursor.pos() - yes.geometry().center())
-    result = popup.exec()
-    popup.deleteLater()
-    return result == QDialog.Accepted

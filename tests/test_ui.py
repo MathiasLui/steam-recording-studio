@@ -111,58 +111,6 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual((t.offset, t.zoom), (0, 1))
         self.assertEqual(bar.height(), 20)
 
-    def test_blender_transform_handles_and_sections(self):
-        t = self.timeline
-        t.configure(True, True)
-        t.active = 1
-        moves, seeks = [], []
-        t.sectionChanged.connect(lambda *args: moves.append(args))
-        t.seek.connect(seeks.append)
-
-        def move(delta):
-            point = QPointF(t.last_x + delta, OUTPUT + 4)
-            self.app.sendEvent(
-                t,
-                QMouseEvent(
-                    QEvent.MouseMove,
-                    point,
-                    t.mapToGlobal(point),
-                    Qt.NoButton,
-                    Qt.NoButton,
-                    Qt.NoModifier,
-                ),
-            )
-
-        def click(button, x):
-            QTest.mouseClick(t, button, Qt.NoModifier, QPoint(x, OUTPUT + 5))
-
-        click(Qt.LeftButton, 518)
-        self.assertEqual(seeks, [50])
-        click(Qt.RightButton, 412)
-        self.assertEqual(t.target, ('start', 1))
-        t.begin_transform()
-        move(40)
-        self.assertEqual(t.sections[1], (44, 60))
-        QTest.keyClick(t, Qt.Key_Escape)
-        self.assertEqual(t.sections[1], (40, 60))
-        self.assertEqual(t.selection, (25, 50))
-        self.assertFalse(moves)
-        click(Qt.RightButton, 518)
-        t.begin_transform(True)
-        move(50)
-        QTest.keyClick(t, Qt.Key_Return)
-        self.assertEqual(moves, [(1, 35, 65)])
-        t.begin_transform()
-        move(100)
-        click(Qt.RightButton, 520)
-        self.assertEqual(t.sections[1], (35, 65))
-        t.configure(True, False)
-        click(Qt.LeftButton, 523)
-        t.begin_transform()
-        move(-50)
-        click(Qt.LeftButton, 480)
-        self.assertEqual(moves[-1], (1, 30, 60))
-
     def test_coincident_highlights_have_separate_hits(self):
         t = self.timeline
         t.markers = [(50, 'Marker', 'Win'), (50, 'Screenshot', 'Still')]

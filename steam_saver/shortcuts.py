@@ -3,8 +3,6 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -31,15 +29,15 @@ def register(window):
             ('Next highlight', ('Shift+Right',), lambda: w.highlight(1)),
             ('Start of recording', ('Home',), lambda: w.jump(0)),
             ('End of recording', ('End',), lambda: w.jump(w.timeline.duration - w.timeline.frame)),
-            ('Slower playback', ('[',), lambda: w.speed.step(-1)),
-            ('Faster playback', (']',), lambda: w.speed.step(1)),
+            ('Slower playback', ('[', '-'), lambda: w.speed.step(-1)),
+            ('Faster playback', (']', '+'), lambda: w.speed.step(1)),
         ],
         'Editing': [
             ('Set selection start', ('I',), lambda: w.set_boundary('start')),
             ('Set selection end', ('O',), lambda: w.set_boundary('end')),
             ('Keep only selection', ('Ctrl+K',), w.trim_selection),
             ('Add section', ('A',), w.add_selection),
-            ('Remove selected time', ('X',), w.remove_shortcut),
+            ('Remove selected time', ('X',), w.cut_selection),
             ('Play selection', ('P',), w.preview_selection),
             ('Play kept sections', ('Shift+P',), w.preview_edit),
             ('Undo', ('Ctrl+Z',), w.undo),
@@ -59,14 +57,6 @@ def register(window):
             ('Pan zoomed video', ('Drag',), None),
             ('Fit video', ('Double-click',), None),
         ],
-        'Blender': [
-            ('Grab selected grip or section', ('G',), w.timeline.begin_transform),
-            ('Scale around the center', ('S',), lambda: w.timeline.begin_transform(True)),
-            ('Fine adjustment', ('Hold Shift',), None),
-            ('Apply transform', ('Left click', 'Enter'), None),
-            ('Cancel transform', ('Right click', 'Esc'), None),
-            ('Remove with confirmation', ('X',), None),
-        ],
         'Export': [
             ('Compare export quality', ('Ctrl+P',), w.preview_quality),
             ('Toggle fullscreen in comparison', ('F11',), None),
@@ -80,7 +70,9 @@ def register(window):
             if callback:
                 for key in keys:
                     shortcut = QShortcut(QKeySequence(key), window, activated=callback)
-                    shortcut.setAutoRepeat(key in ('Q', 'E', '.', ',', 'Left', 'Right', '[', ']'))
+                    shortcut.setAutoRepeat(
+                        key in ('Q', 'E', '.', ',', 'Left', 'Right', '[', ']', '+', '-')
+                    )
     return groups
 
 
@@ -100,21 +92,6 @@ class ShortcutDialog(QDialog):
         title = QLabel('Keyboard and mouse')
         title.setObjectName('title')
         layout.addWidget(title)
-        controls = QHBoxLayout()
-        self.blender = QCheckBox('Blender controls')
-        self.blender.setChecked(parent.timeline.blender)
-        controls.addWidget(self.blender)
-        controls.addStretch()
-        controls.addWidget(QLabel('Select with'))
-        self.select = QComboBox()
-        self.select.addItems(['Left click', 'Right click'])
-        self.select.setCurrentIndex(int(parent.config.get('right_select', False)))
-        self.select.setEnabled(self.blender.isChecked())
-        controls.addWidget(self.select)
-        layout.addLayout(controls)
-        self.blender.toggled.connect(self.select.setEnabled)
-        self.blender.toggled.connect(self.apply_controls)
-        self.select.currentIndexChanged.connect(self.apply_controls)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText('Find an action or key…')
@@ -174,15 +151,6 @@ class ShortcutDialog(QDialog):
         self.search.textChanged.connect(self.filter)
         self.filter()
         self.search.setFocus()
-
-    def apply_controls(self):
-        self.parent().configure_controls(self.blender.isChecked(), self.select.currentIndex() == 1)
-        if self.blender.isChecked():
-            self.search.clear()
-            self.tabs.setCurrentIndex(list(self.rows).index('Blender') + 1)
-        elif self.tabs.tabText(self.tabs.currentIndex()) == 'Blender':
-            self.tabs.setCurrentIndex(0)
-        self.filter()
 
     def filter(self):
         group = self.tabs.tabText(self.tabs.currentIndex())
