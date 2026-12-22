@@ -165,11 +165,35 @@ def parse_time(text):
     return result
 
 
+class UploadLimit(QDoubleSpinBox):
+    def stepBy(self, steps):
+        value = self.value()
+        for _ in range(abs(steps)):
+            if steps < 0:
+                value = max(1, value - 1) if value > 1 else value - 0.1
+            else:
+                value = min(1, value + 0.1) if value < 1 else value + 1
+            value = round(value, 2)
+        self.setValue(value)
+
+
+DISCORD = {
+    'Free · 20 MB': 20,
+    'Basic / Classic · 50 MB': 50,
+    'Nitro · 1 GB': 1000,
+    'Legacy Free · 8 MB': 8,
+    'Legacy Free · 10 MB': 10,
+    'Legacy Free · 25 MB': 25,
+    'Legacy Nitro · 100 MB': 100,
+    'Legacy Nitro · 500 MB': 500,
+}
+
+
 class Signals(QObject):
     result = Signal(object)
     error = Signal(str)
     finished = Signal()
-    progress = Signal(float)
+    progress = Signal(object)
 
 
 class Job(QRunnable):
@@ -576,7 +600,11 @@ class MainWindow(QMainWindow):
         rate.addWidget(tool('minus', 'Reduce bitrate', self.bitrate.stepDown))
         rate.addWidget(tool('add', 'Increase bitrate', self.bitrate.stepUp))
         self.form.addRow('Video bitrate', self.bitrate_row)
-        self.limit = QDoubleSpinBox()
+        self.discord = choice('Discord', [('Custom', 0), *DISCORD.items()])
+        self.discord.activated.connect(
+            lambda i: self.limit.setValue(self.discord.itemData(i)) if i else self.limit.setFocus()
+        )
+        self.limit = UploadLimit()
         self.limit.setRange(0.1, 100000)
         self.limit.setDecimals(2)
         self.limit.setSuffix(' MB')
@@ -646,7 +674,8 @@ class MainWindow(QMainWindow):
         self.destination.editingFinished.connect(self.remember_folder)
         self.destination.textChanged.connect(self.destination.setToolTip)
         row.addWidget(self.destination, 1)
-        row.addWidget(tool('folder', 'Choose export folder', self.browse_output))
+        self.browse_button = tool('folder', 'Choose export folder', self.browse_output)
+        row.addWidget(self.browse_button)
         sidebar.addLayout(row)
         self.filename = QLineEdit()
         self.filename.setAccessibleName('MP4 filename')
@@ -655,9 +684,16 @@ class MainWindow(QMainWindow):
         sidebar.addWidget(self.filename)
         self.export_button = button('Export MP4', self.export, True)
         sidebar.addWidget(self.export_button)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1000)
-        sidebar.addWidget(self.progress)
+        self.sidebar = scroll
+        self.multiple = False
+        self.progress, self.total_bar = QProgressBar(), QProgressBar()
+        self.stage_text, self.total_text = label(''), label('')
+        for title, bar in [(self.stage_text, self.progress), (self.total_text, self.total_bar)]:
+            sidebar.addWidget(title)
+            bar.setRange(0, 1000)
+            bar.setTextVisible(False)
+            bar.setFixedHeight(8)
+            sidebar.addWidget(bar)
         self.cancel_button = button('Cancel task', self.cancel_task)
         sidebar.addWidget(self.cancel_button)
         self.task_label = label('', 'subtitle')
@@ -681,8 +717,10 @@ class MainWindow(QMainWindow):
         self.bitrate.valueChanged.connect(self.settings_changed)
         self.limit.valueChanged.connect(self.settings_changed)
 
-    def start_job(self, fn, result, error=None):
+    def start_job(self, fn, result, error=None, progress=None):
         job = Job(fn)
+        if progress:
+            job.signals.progress.connect(progress)
         self.jobs.add(job)
         job.signals.result.connect(result)
         job.signals.error.connect(error or self.show_error)
@@ -1723,6 +1761,8 @@ class MainWindow(QMainWindow):
         self.form.setRowVisible(self.quality, mode == 0)
         self.form.setRowVisible(self.bitrate_row, mode == 1)
         self.form.setRowVisible(self.limit, mode == 2)
+        self.form.setRowVisible(self.discord, mode == 2)
+        self.discord.setCurrentIndex(max(0, self.discord.findData(self.limit.value())))
         settings = self.export_settings()
         for title, (height, crf, mbps, preset) in PROFILES.items():
             if (
@@ -1795,6 +1835,8 @@ class MainWindow(QMainWindow):
             self.save_settings()
 
     def default_name(self):
+        if self.runner:
+            return
         safe = ''.join(c if c.isalnum() or c in ' .-_' else '_' for c in self.recording.game).strip(' .')
         stem = f'{safe or self.recording.appid} - {self.recording.date:%Y-%m-%d %H-%M-%S}'
         folder = Path(self.destination.text()).expanduser()
@@ -1858,16 +1900,37 @@ class MainWindow(QMainWindow):
         self.audio_tracks.setEnabled(ready and not busy)
         self.cancel_button.setVisible(busy)
         self.progress.setVisible(busy)
+        self.stage_text.setVisible(busy)
+        self.total_text.setVisible(busy and self.multiple)
+        self.total_bar.setVisible(busy and self.multiple)
+        for w in self.destination, self.filename, self.browse_button:
+            w.setEnabled(not busy)
 
-    def begin_task(self, text):
+    def report_progress(self, value):
+        if isinstance(value, tuple):
+            title, ratio = value
+            self.stage_text.setText(f'{title}    {ratio:.0%}')
+            self.progress.setValue(round(ratio * 1000))
+        else:
+            self.total_text.setText(f'Overall    {value:.0%}')
+            self.total_bar.setValue(round(value * 1000))
+
+    def begin_task(self, text, multiple=False):
+        self.multiple = multiple
+        self.task_generation = self.generation
+        self.report_progress(('Preparing', 0))
+        self.report_progress(0)
         self.runner = Runner()
         self.progress.setValue(0)
         self.task_label.setText(text)
         self.set_busy_controls()
+        QTimer.singleShot(0, lambda: self.sidebar.ensureWidgetVisible(self.cancel_button))
         return self.runner
 
     def end_task(self):
         self.runner = None
+        if self.task_generation != self.generation:
+            self.default_name()
         self.set_busy_controls()
 
     def cancel_task(self):
@@ -1955,7 +2018,9 @@ class MainWindow(QMainWindow):
             return
         self.remember_folder()
         self.player.pause()
-        runner = self.begin_task('Exporting kept regions. You can continue browsing.')
+        runner = self.begin_task(
+            'Exporting kept sections…', self.mode.currentIndex() == 2 or len(self.edit.sections) > 1
+        )
         playlist = self.playlist
         ranges = self.edit.kept()
         settings = self.export_settings()
@@ -1984,12 +2049,11 @@ class MainWindow(QMainWindow):
             self.task_label.setText(message)
             self.show_error(message) if message != 'Cancelled' else None
 
-        job = self.start_job(
-            lambda progress: export_video(runner, playlist, ranges, target, settings, progress),
-            complete,
-            fail,
-        )
-        job.signals.progress.connect(lambda p: self.progress.setValue(round(p * 1000)))
+        def render(progress):
+            runner.stage = lambda title, value: progress((title, value))
+            return export_video(runner, playlist, ranges, target, settings, progress)
+
+        self.start_job(render, complete, fail, self.report_progress)
 
     def open_source(self):
         if self.recording and not open_folder(self.recording.manifest.parent):

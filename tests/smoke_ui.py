@@ -187,6 +187,20 @@ def exercise(window):
     window.mode.setCurrentIndex(2)
     window.limit.setValue(0.1)
     assert not window.export_button.isEnabled()
+    window.limit.setValue(1)
+    window.limit.stepDown()
+    assert window.limit.value() == 0.9
+    window.limit.stepUp()
+    assert window.limit.value() == 1
+    window.begin_task('Test', True)
+    window.report_progress(('Pass 2', 0.7))
+    window.report_progress(0.85)
+    assert window.total_bar.isVisible() and window.total_bar.value() == 850
+    assert not window.progress.isTextVisible() and '70%' in window.stage_text.text()
+    assert all(not w.isEnabled() for w in [window.destination, window.browse_button, window.filename])
+    window.cancel_task()
+    window.end_task()
+    assert window.filename.isEnabled()
     window.limit.setValue(20)
     assert window.export_button.isEnabled()
     window.set_source_position(20, False)

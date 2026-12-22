@@ -231,6 +231,9 @@ class ExportSettings:
 class Runner:
     def __init__(self):
         self.cancelled = threading.Event()
+        self.stage = lambda title, ratio: None
+        self.part = ''
+        self.attempt = ''
 
     def cancel(self):
         self.cancelled.set()
@@ -301,13 +304,21 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
     args = playlist.range_input(target.parent / 'input', start, duration)
     args.extend(['-t', f'{duration:.6f}', '-map', '0:v:0'])
     args.extend(settings.video_args(playlist.recording.video.height))
+
+    def report(pass_number, ratio):
+        title = f'Pass {pass_number} of 2' if settings.limit_mb else 'Encoding'
+        runner.stage(runner.attempt + runner.part + title, ratio)
+        progress(
+            (0.4 * ratio if pass_number == 1 else 0.4 + 0.6 * ratio) if settings.limit_mb else ratio
+        )
+
     if settings.limit_mb:
         # Keep each pass log beside the temporary part, including on Windows.
         args.extend(['-passlogfile', str(target.with_suffix('.stats'))])
         runner.run(
             [*args, '-pass', '1', '-an', '-f', 'null', os.devnull],
             duration,
-            lambda ratio: progress(0.4 * ratio),
+            lambda ratio: report(1, ratio),
         )
         args.extend(['-pass', '2'])
     if playlist.has_audio:
@@ -324,13 +335,14 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
             ]
         )
     args.extend(['-map_metadata', '-1', '-movflags', '+faststart', target])
-    runner.run(args, duration, (lambda r: progress(0.4 + 0.6 * r)) if settings.limit_mb else progress)
+    runner.run(args, duration, lambda r: report(2, r))
 
 
 def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
     parts = []
     done = 0
     for idx, (a, b) in enumerate(ranges):
+        runner.part = f'{idx + 1}/{len(ranges)} · ' if len(ranges) > 1 else ''
         part = temp / f'part-{idx:05}.mp4'
         encode_range(
             runner,
@@ -345,6 +357,11 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
         done += b - a
     if len(parts) == 1:
         return parts[0]
+
+    def joining(ratio):
+        runner.stage('Joining sections', ratio)
+        progress(0.95 + 0.04 * ratio)
+
     final = temp / 'complete.mp4'
     listing = temp / 'concat.txt'
     listing.write_text(''.join(f"file '{p.name}'\n" for p in parts), encoding='utf-8')
@@ -365,7 +382,7 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
             final,
         ],
         total,
-        lambda r: progress(0.95 + 0.04 * r),
+        joining,
     )
     return final
 
@@ -409,6 +426,7 @@ def export_video(runner, playlist, ranges, target: Path, settings, progress=lamb
         settings = settings.budget(total, playlist.has_audio, len(ranges))
         limit = int(settings.limit_mb * 1_000_000)
         for attempt in range(3):
+            runner.attempt = f'Retry {attempt} · ' if attempt else ''
             final = _encode_parts(runner, playlist, ranges, settings, temp, total, progress)
             size = final.stat().st_size
             if not limit or size < limit:
@@ -419,6 +437,7 @@ def export_video(runner, playlist, ranges, target: Path, settings, progress=lamb
                 raise MediaError('Could not fit the size limit. Try a shorter edit or a larger limit.')
             settings = replace(settings, bitrate_mbps=lower * 0.94)
             progress(0)
+        runner.stage('Checking MP4', 1)
         data = ffprobe(['-show_entries', 'format=duration:stream=codec_type', str(final)])
         kinds = {s.get('codec_type') for s in data.get('streams', [])}
         if 'video' not in kinds or (playlist.has_audio and 'audio' not in kinds):
