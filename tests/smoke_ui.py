@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from steam_saver.media import prepare_playback_window
 from steam_saver.share import ShareDialog
 from steam_saver.shortcuts import ShortcutDialog
 from steam_saver.silence import SilenceDialog
@@ -156,6 +157,14 @@ def exercise(window):
     assert window.pending_position >= 60
     assert window.source_position() >= 60 - timeline.frame - 0.002, window.source_position()
     yield lambda: window.source_position() >= 60
+    window.last_frame -= 10
+    window.check_playback()
+    assert window.recoveries == 1 and window.player.isPlaying()
+    window.last_frame -= 10
+    window.check_playback()
+    assert window.loading_source and window.video.holding
+    yield lambda: not window.switching and window.player.isPlaying()
+    assert window.source_position() >= 59.9 and not window.video.holding
     window.set_source_position(125.25, False)
     yield lambda: window.current_window.block == 2 and not window.loading_source
     assert abs(window.source_position() - 125.25) < 0.1
@@ -522,7 +531,16 @@ def main():
     print('Qt platform', app.platformName(), flush=True)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
+    attempts = []
+
+    def transient_lock(*args):
+        attempts.append(args[1])
+        if len(attempts) == 1:
+            raise PermissionError('Fragment temporarily locked')
+        return prepare_playback_window(*args)
+
     with (
+        patch('steam_saver.ui.prepare_playback_window', side_effect=transient_lock),
         tempfile.TemporaryDirectory() as state,
         patch('steam_saver.discovery.steam_paths', return_value=[]),
     ):
@@ -552,6 +570,7 @@ def main():
                     ready = next(actions)
                 return
             except StopIteration:
+                assert attempts[:2] == [0, 0]
                 print('PASS: playback, history, shortcuts, settings, section colors, dragging, preview')
                 code = 0
             except Exception:  # noqa: BLE001 - fail the process on any Qt callback error

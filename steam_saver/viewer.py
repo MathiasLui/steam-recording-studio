@@ -357,6 +357,7 @@ class Viewer(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.holding = False
         self.stack = QStackedLayout(self)
         self.native = QVideoWidget()
         self.native.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -458,15 +459,27 @@ class Viewer(QWidget):
             return True
         return super().eventFilter(obj, e)
 
+    def clear_frame(self):
+        self.holding = False
+        self.canvas.image = QImage()
+        self.canvas.update()
+
+    def hold_frame(self, active):
+        self.holding = active
+        self.sync()
+
     def frame(self, frame):
-        if self.stack.currentWidget() == self.canvas:
-            self.canvas.image = frame.toImage()
-            self.canvas.update()
+        if frame.isValid() and self.stack.currentWidget() == self.canvas:
+            image = frame.toImage()
+            if not image.isNull():
+                self.canvas.image = image
+                self.canvas.update()
 
     def sync(self):
         # Native video windows can obscure sibling controls on some platforms.
         if (
-            self.canvas.zoom > 1
+            self.holding
+            or self.canvas.zoom > 1
             or self.canvas.table
             or self.canvas.crop
             or not self.fullscreen_button.isHidden()

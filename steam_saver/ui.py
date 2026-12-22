@@ -270,8 +270,17 @@ class MainWindow(QMainWindow):
         self.windows = {}
         self.preparing = set()
         self.playback_request = 0
+        self.desired_window = None
         self.loading_source = False
         self.load_playing = False
+        self.failed_position = None
+        self.prefetch_failed = set()
+        self.recoveries = 0
+        self.good_frames = 0
+        self.last_frame = time.monotonic()
+        self.watchdog = QTimer(self, interval=500)
+        self.watchdog.timeout.connect(self.check_playback)
+        self.watchdog.start()
         self.switching = False
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(3)
@@ -867,8 +876,7 @@ class MainWindow(QMainWindow):
                     self.generation += 1
                     self.analysis.set()
                     self.seek_timer.stop()
-                    self.player.stop()
-                    self.player.setSource(QUrl())
+                    self.reset_player()
                     self.playlist = None
                     self.timeline.peaks = None
                     self.timeline.sections = []
@@ -926,6 +934,14 @@ class MainWindow(QMainWindow):
             'edit-' + hashlib.sha256(self.recording.key.encode()).hexdigest()[:24] + '.json'
         )
 
+    def reset_player(self):
+        self.loading_source = self.switching = False
+        self.desired_window = self.current_window = None
+        self.failed_position = None
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.video.clear_frame()
+
     def open_item(self, item, previous=None):
         if item is None:
             return
@@ -938,9 +954,7 @@ class MainWindow(QMainWindow):
         self.paused_target = None
         self.generation += 1
         generation = self.generation
-        self.loading_source = False
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self.reset_player()
         self.playlist = None
         self.preview_mode = None
         self.windows = {}
@@ -1054,15 +1068,16 @@ class MainWindow(QMainWindow):
                 self.notice.setToolTip(message)
                 self.notice.show()
 
-        self.start_job(
-            lambda _: (
-                inspect_recording(recording),
-                fingerprint(recording),
-                recording.manifest.stat().st_mtime,
-            ),
-            ready,
-            unavailable,
-        )
+        def inspect(_):
+            fps = inspect_recording(recording)
+            # Steam and antivirus scanners can briefly lock a newly written file.
+            try:
+                return fps, fingerprint(recording), recording.manifest.stat().st_mtime
+            except OSError:
+                time.sleep(0.45)
+                return fps, fingerprint(recording), recording.manifest.stat().st_mtime
+
+        self.start_job(inspect, ready, unavailable)
 
     def ask_restore(self, added):
         box = QMessageBox(self)
@@ -1083,6 +1098,8 @@ class MainWindow(QMainWindow):
         return box.clickedButton() != whole
 
     def make_playlist(self, position=0):
+        self.reset_player()
+        self.prefetch_failed.clear()
         self.playlist = Playlist(
             self.recording,
             Path(self.temp.name) / f'playback-{self.generation}-{self.audio_tracks.currentData()}',
@@ -1094,8 +1111,11 @@ class MainWindow(QMainWindow):
         self.current_window = None
         self.window_offset = 0
         self.window_end = 0
+        self.analysis.set()
+        self.timeline.peaks = None
+        self.silence_button.setEnabled(False)
+        self.analysis_pending = True
         self.request_window(position, False)
-        self.analyze_track()
 
     def analyze_track(self):
         self.analysis.set()
@@ -1149,9 +1169,39 @@ class MainWindow(QMainWindow):
         self.make_playlist(position)
         self.settings_changed()
 
+    def check_playback(self):
+        if not self.playlist or not self.current_window or self.desired_window:
+            return
+        if not self.loading_source and not self.player.isPlaying():
+            return
+        now = time.monotonic()
+        if now - self.last_frame < (5 if self.loading_source else 2.5):
+            return
+        self.last_frame = now
+        self.good_frames = 0
+        position = self.pending_position if self.loading_source else self.source_position()
+        playing = self.load_playing if self.loading_source else True
+        self.recoveries += 1
+        if self.recoveries == 1 and not self.loading_source:
+            self.player.pause()
+            self.player.setPosition(round((position - self.window_offset) * 1000))
+            self.player.play()
+        elif self.recoveries <= 2:
+            self.load_window(self.current_window, position, playing, retry=True)
+        else:
+            self.playback_failed(position, self.player.errorString() or 'No video frames received.')
+
+    def playback_failed(self, position, message):
+        self.desired_window = None
+        self.loading_source = self.switching = False
+        self.failed_position = position
+        self.player.pause()
+        self.statusBar().showMessage('Playback stopped. Press Play to retry. ' + message)
+
     def playback_state(self, state):
         if state == QMediaPlayer.PlaybackState.PlayingState:
             self.paused_target = None
+            self.last_frame = time.monotonic()
         elif state == QMediaPlayer.PlaybackState.PausedState and self.edit and not self.switching:
             self.crop_panel.sync(self.cursor_time())
 
@@ -1167,16 +1217,28 @@ class MainWindow(QMainWindow):
         elif (
             status == QMediaPlayer.MediaStatus.EndOfMedia
             and self.recording
+            and self.current_window
+            and not self.switching
             and self.window_end < self.recording.duration - 0.1
         ):
-            self.request_window(self.window_end - 0.01, True, force_block=int(self.window_end // 60))
+            self.request_window(self.window_end - 0.01, True, force_block=self.current_window.block + 1)
 
     def first_frame(self, frame):
-        if self.edit and frame.isValid() and frame.startTime() >= 0:
+        if not frame.isValid() or (self.loading_source and self.awaiting_media):
+            return
+        self.last_frame = time.monotonic()
+        self.good_frames += 1
+        if self.good_frames == 8:
+            self.recoveries = 0
+        if self.edit and frame.startTime() >= 0:
             t = self.window_offset + frame.startTime() / 1e6
             self.show_colors(t if self.player.isPlaying() else self.cursor_time())
-        if self.loading_source and not self.awaiting_media and frame.isValid():
+        if self.loading_source:
             self.loading_source = False
+            self.video.hold_frame(False)
+            if self.analysis_pending:
+                self.analysis_pending = False
+                self.analyze_track()
             self.switching = False
             if not self.load_playing:
                 self.player.pause()
@@ -1194,12 +1256,19 @@ class MainWindow(QMainWindow):
             return
         position = max(0, min(self.recording.duration - 0.001, position))
         block = int(position // 60) if force_block is None else force_block
+        if prefetch and (block in self.windows or block in self.prefetch_failed):
+            return
         if not prefetch:
+            if self.loading_source:
+                # A second jump supersedes a source whose decoder is not ready.
+                self.current_window = None
+                self.loading_source = False
+            self.failed_position = None
             self.playback_request += 1
             request = self.playback_request
-            self.player.pause()
             self.switching = True
             self.desired_window = (block, position, playing, request)
+            self.player.pause()
         generation = self.generation
         playlist = self.playlist
         directory = self.window_dir()
@@ -1213,8 +1282,8 @@ class MainWindow(QMainWindow):
             if desired and desired[0] == block:
                 _, pos, play, request = desired
                 if request == self.playback_request:
-                    self.load_window(window, pos, play)
                     self.desired_window = None
+                    self.load_window(window, pos, play)
             # Keep current and neighboring windows; memory/disk use is bounded.
             for key in list(self.windows):
                 current = self.current_window.block if self.current_window else block
@@ -1239,12 +1308,27 @@ class MainWindow(QMainWindow):
             if generation != self.generation or self.playlist is not playlist:
                 return
             self.preparing.discard(block)
-            self.switching = False
-            self.statusBar().showMessage('Playback preparation failed: ' + message)
+            self.prefetch_failed.add(block)
+            if self.desired_window and self.desired_window[0] == block:
+                self.playback_failed(self.desired_window[1], message)
 
-        self.start_job(lambda _: prepare_playback_window(playlist, block * 60, directory), deliver, fail)
+        def prepare(_):
+            try:
+                return prepare_playback_window(playlist, block * 60, directory)
+            except (MediaError, OSError):
+                time.sleep(0.45)
+                return prepare_playback_window(playlist, block * 60, directory)
 
-    def load_window(self, window, position, playing):
+        self.start_job(prepare, deliver, fail)
+
+    def load_window(self, window, position, playing, *, retry=False):
+        self.switching = True
+        self.video.hold_frame(True)
+        self.failed_position = None
+        self.good_frames = 0
+        self.last_frame = time.monotonic()
+        if not retry:
+            self.recoveries = 0
         self.current_window = window
         self.window_offset = window.start
         self.window_end = window.end
@@ -1254,15 +1338,22 @@ class MainWindow(QMainWindow):
         # Qt can still deliver a frame from the previous source during setSource.
         self.awaiting_media = True
         self.loading_source = True
-        self.player.setSource(QUrl.fromLocalFile(str(window.path)))
+        url = QUrl.fromLocalFile(str(window.path))
+        if self.player.source() == url:
+            self.player.setSource(QUrl())
         self.statusBar().showMessage('Ready')
+        self.player.setSource(url)
 
     def set_source_position(self, seconds, playing=None):
         if not self.playlist:
             return
         seconds = max(0, min(self.recording.duration - 0.001, seconds))
         if playing is None:
-            playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+            playing = (
+                self.desired_window[2]
+                if self.desired_window
+                else (self.load_playing if self.loading_source else self.player.isPlaying())
+            )
         self.paused_target = None if playing else seconds
         if not playing:
             if (
@@ -1276,6 +1367,7 @@ class MainWindow(QMainWindow):
             self.crop_panel.sync(seconds)
         if (
             self.current_window
+            and self.failed_position is None
             and self.current_window.start <= seconds < self.current_window.end
             and (
                 seconds < self.current_window.end - 0.1
@@ -1283,10 +1375,12 @@ class MainWindow(QMainWindow):
             )
         ):
             self.desired_window = None
-            self.switching = False
+            self.switching = self.loading_source
             if self.loading_source:
                 self.pending_position = seconds
                 self.load_playing = playing
+                if not self.awaiting_media:
+                    self.media_status(QMediaPlayer.MediaStatus.LoadedMedia)
                 return
             self.player.setPosition(round((seconds - self.window_offset) * 1000))
             if playing:
@@ -1297,9 +1391,21 @@ class MainWindow(QMainWindow):
             self.request_window(seconds, playing)
 
     def toggle_play(self):
-        if not self.playlist or self.switching:
+        if not self.playlist:
             return
         self.preview_mode = None
+        if self.failed_position is not None:
+            self.request_window(self.failed_position, True)
+            return
+        if self.desired_window:
+            block, position, play, request = self.desired_window
+            self.desired_window = (block, position, not play, request)
+            return
+        if self.loading_source:
+            self.load_playing = not self.load_playing
+            if not self.awaiting_media:
+                self.media_status(QMediaPlayer.MediaStatus.LoadedMedia)
+            return
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
         else:
@@ -2490,8 +2596,9 @@ class MainWindow(QMainWindow):
         self.save_timer.stop()
         self.save_edit()
         self.save_settings()
-        self.player.stop()
-        self.player.setSource(QUrl())
+        self.watchdog.stop()
+        self.generation += 1
+        self.reset_player()
         if self.runner:
             self.runner.cancel()
         if not self.pool.waitForDone(5000):
