@@ -51,6 +51,36 @@ def gaps(ranges, start, end):
         yield cursor, end
 
 
+EASING = {
+    'linear': 'Linear',
+    'in': 'Ease in',
+    'out': 'Ease out',
+    'both': 'Ease in/out',
+    'hold': 'Hold then jump',
+}
+LINEAR = ('linear', 0.0, 1.0)
+
+
+def eased(mode, x):
+    if mode == 'in':
+        return x * x
+    if mode == 'out':
+        return x * (2 - x)
+    if mode == 'both':
+        return x * x * (3 - 2 * x)
+    if mode == 'hold':
+        return float(x >= 1)
+    return x
+
+
+def interpolate(curve, progress):
+    mode, a, b = curve
+    low, high = eased(mode, a), eased(mode, b)
+    if high == low:
+        return progress
+    return (eased(mode, a + progress * (b - a)) - low) / (high - low)
+
+
 @dataclass
 class Section:
     start: float
@@ -63,13 +93,42 @@ class Section:
     # Framing is (horizontal center, vertical center, fraction of the largest crop).
     crop: tuple | None = None
     keys: list = field(default_factory=list)
+    # Each outgoing interval keeps its portion of the easing curve through a cut.
+    curves: list = field(default_factory=list)
+
+    def curve(self, i):
+        return self.curves[i] if 0 <= i < len(self.curves) else LINEAR
+
+    def change_curve(self, i, mode):
+        if 0 <= i < len(self.keys) - 1:
+            self.curves = [self.curve(j) for j in range(len(self.keys) - 1)]
+            self.curves[i] = (mode, 0.0, 1.0)
+
+    def put_key(self, t, frame):
+        from bisect import bisect_left
+
+        i = bisect_left(self.keys, t, key=lambda k: k[0])
+        if i < len(self.keys) and self.keys[i][0] == t:
+            self.keys[i] = (t, *frame)
+        else:
+            if self.keys:
+                self.curves = [self.curve(j) for j in range(len(self.keys) - 1)]
+                self.curves.insert(min(i, len(self.curves)), LINEAR)
+            self.keys.insert(i, (t, *frame))
+
+    def remove_key(self, i):
+        key = self.keys.pop(i)
+        if not self.keys:
+            self.crop = key[1:]
+        if self.curves:
+            self.curves.pop(min(i, len(self.curves) - 1))
 
     @property
     def bounds(self):
         return self.start, self.end
 
     def settings(self):
-        return self.colors, self.speed, self.sound, self.crop, self.keys
+        return self.colors, self.speed, self.sound, self.crop, self.keys, self.curves
 
     def framing(self, t, default):
         if not self.keys:
@@ -77,9 +136,9 @@ class Section:
         previous = self.keys[0]
         if t <= previous[0]:
             return previous[1:]
-        for key in self.keys[1:]:
+        for index, key in enumerate(self.keys[1:]):
             if t <= key[0]:
-                progress = (t - previous[0]) / (key[0] - previous[0])
+                progress = interpolate(self.curve(index), (t - previous[0]) / (key[0] - previous[0]))
                 return tuple(a + (b - a) * progress for a, b in zip(previous[1:], key[1:]))
             previous = key
         return previous[1:]
@@ -102,6 +161,19 @@ class Section:
                 if not result.keys:
                     result.crop = self.framing(a, None)
                 result.keys.sort()
+                result.curves = []
+                for i, (left, right) in enumerate(itertools.pairwise(self.keys)):
+                    t, u = left[0], right[0]
+                    if t >= b or u <= a:
+                        continue
+                    mode, lo, hi = self.curve(i)
+                    if mode == 'hold' and b < u:
+                        result.curves.append(LINEAR)
+                    else:
+                        scale = (hi - lo) / (u - t)
+                        result.curves.append(
+                            (mode, lo + max(0, a - t) * scale, hi - max(0, u - b) * scale)
+                        )
         return result
 
 
@@ -226,6 +298,13 @@ class Edit:
             s.keys = sorted((float(t), *frame(v)) for t, *v in s.keys)
             if any(not s.start - 0.001 <= t <= s.end + 0.001 for t, *_ in s.keys):
                 raise ValueError('Invalid key')
+            if any(a[0] >= b[0] for a, b in itertools.pairwise(s.keys)):
+                raise ValueError('Duplicate crop key')
+            s.curves = [(mode, float(a), float(b)) for mode, a, b in s.curves]
+            if len(s.curves) > max(0, len(s.keys) - 1) or any(
+                mode not in EASING or not 0 <= a < b <= 1 for mode, a, b in s.curves
+            ):
+                raise ValueError('Invalid easing')
             edit.sections.append(s)
         ordered = sorted(edit.kept())
         if any(b > c for (_, b), (c, _) in itertools.pairwise(ordered)):

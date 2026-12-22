@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .discovery import Recording
-from .edit import Section, portrait_box
+from .edit import Section, eased, portrait_box
 from .runtime import executable, subprocess_flags, tool_environment
 
 
@@ -187,13 +187,27 @@ class ExportSettings:
             return f'crop={round(w)}:{round(h)}:{round(x)}:{round(y)}:exact=1'
 
         # perspective counts input frames from 1. Convert to source time after retiming.
-        clock = f'({start:.9f}+(in-1)*{self.speed / record.fps:.12f})'
+        first = math.ceil(start * record.fps - 1e-5) / record.fps
+        clock = f'({first:.10f}+(in-1)*{self.speed / record.fps:.12f})'
+
+        def weight(i, t, end):
+            mode, lo, hi = self.clip.curve(i)
+            # Adjacent frame keys are a cut, including in slow motion.
+            if mode == 'hold' or (end - t) * record.fps <= 1.0001:
+                return f'gte({clock},{end - 1e-7:.10f})'
+            p = f'clip(({clock}-{t:.10f})/{end - t:.10f},0,1)'
+            if mode == 'linear':
+                return p
+            x = f'({lo}+{hi - lo}*{p})'
+            expr = {'in': f'{x}*{x}', 'out': f'{x}*(2-{x})', 'both': f'{x}*{x}*(3-2*{x})'}[mode]
+            a, b = eased(mode, lo), eased(mode, hi)
+            return f'(({expr}-{a})/{b - a})' if b > a else p
 
         def curve(column):
             values = [(t, v[column]) for t, *v in keys]
             return str(values[0][1]) + ''.join(
-                f'+({b - a:.9f})*clip(({clock}-{t:.9f})/{end - t:.9f},0,1)'
-                for (t, a), (end, b) in itertools.pairwise(values)
+                f'+({b - a:.10f})*{weight(i, t, end)}'
+                for i, ((t, a), (end, b)) in enumerate(itertools.pairwise(values))
                 if end > t and a != b
             )
 
@@ -301,6 +315,18 @@ class Runner:
         self.cancelled.set()
 
     def run(self, args, duration=0, progress=lambda value: None):
+        # Animated paths can exceed the Windows command line size.
+        if '-vf' in args and len(args[args.index('-vf') + 1]) > 12000:
+            with tempfile.TemporaryDirectory() as work:
+                graph = Path(work) / 'video.txt'
+                i = args.index('-vf')
+                graph.write_text(args[i + 1], encoding='utf-8')
+                return self._run(
+                    [*args[:i], '-filter_script:v', graph, *args[i + 2 :]], duration, progress
+                )
+        return self._run(args, duration, progress)
+
+    def _run(self, args, duration, progress):
         if self.cancelled.is_set():
             raise MediaError('Cancelled')
         with tempfile.TemporaryFile() as log:

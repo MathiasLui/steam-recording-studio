@@ -85,6 +85,27 @@ class EditTests(unittest.TestCase):
         self.assertEqual(edit.sections[0].name, 'First')
         self.assertEqual(Edit.from_dict(100, json.loads(json.dumps(edit.to_dict()))), edit)
 
+    def test_curves_survive_split_and_reload(self):
+        for mode, expected in [
+            ('linear', 0.25),
+            ('in', 0.0625),
+            ('out', 0.4375),
+            ('both', 0.15625),
+            ('hold', 0),
+        ]:
+            edit = Edit(10)
+            section = edit.sections[0]
+            section.put_key(0, (0, 0.5, 1))
+            section.put_key(10, (1, 0.5, 0.5))
+            section.change_curve(0, mode)
+            self.assertAlmostEqual(section.framing(2.5, None)[0], expected)
+            edit.split(6)
+            copy = Edit.from_dict(10, json.loads(json.dumps(edit.to_dict())))
+            for t in (0, 2.5, 5, 6, 6.1, 7.5, 9):
+                self.assertAlmostEqual(copy.at(t).framing(t, None)[0], section.framing(t, None)[0])
+            copy.sections[0].remove_key(1)
+            self.assertFalse(copy.sections[0].curves)
+
     def test_cut_motion_and_speed(self):
         edit = Edit(10)
         edit.sections[0].keys = [(0, 0.2, 0.5, 1), (10, 0.8, 0.5, 0.5)]
@@ -340,6 +361,8 @@ class MediaIntegrationTests(unittest.TestCase):
                 1.2, 2.4, speed=0.5, keys=[(1.2, 0.3, 0.5, 1), (2, 0.8, 0.35, 0.5), (2.4, 0.5, 0.5, 1)]
             ),
         )
+        parts[1].change_curve(0, 'both')
+        parts[1].change_curve(1, 'out')
         settings = ExportSettings(sections=parts, portrait=True)
         out = self.root / 'vertical.mp4'
         export_video(Runner(), source, [s.bounds for s in parts], out, settings)
