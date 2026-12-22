@@ -1,9 +1,22 @@
 """Edit portrait framing in source coordinates, independently of inspection zoom."""
 
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+import itertools
+from bisect import bisect_right
 
-from .edit import portrait_box
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .edit import EASING, portrait_box, timecode
 from .widgets import tool
 
 
@@ -13,7 +26,10 @@ class CropPanel(QWidget):
         self.window = window
         canvas = window.video.canvas
         canvas.cropStart.connect(self.begin)
-        canvas.cropMove.connect(self.move_frame)
+        self.draft = None
+        canvas.cropChange.connect(self.set_frame)
+        window.timeline.keyPicked.connect(self.pick_key)
+        window.timeline.keyMenu.connect(self.key_menu)
         canvas.cropEnd.connect(window.end_change)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -46,6 +62,12 @@ class CropPanel(QWidget):
         self.readout = QLabel()
         row.addWidget(self.readout)
         options.addLayout(row)
+        row = QHBoxLayout()
+        for title, fn in [('Center', self.center), ('Full size', self.full_size)]:
+            control = QPushButton(title)
+            control.clicked.connect(fn)
+            row.addWidget(control)
+        options.addLayout(row)
         self.keys = QWidget()
         options.addWidget(self.keys)
         row = QHBoxLayout(self.keys)
@@ -56,9 +78,34 @@ class CropPanel(QWidget):
         self.key.clicked.connect(self.toggle_key)
         for w in self.previous, self.key, self.next:
             row.addWidget(w)
+        self.delete = tool('minus', 'Remove key at playhead', self.delete_key)
+        row.addWidget(self.delete)
+        self.key_info = QLabel()
+        self.key_info.setObjectName('subtitle')
+        self.key_info.setWordWrap(True)
+        options.addWidget(self.key_info)
+        self.ease = QComboBox()
+        for mode, title in EASING.items():
+            self.ease.addItem(title, mode)
+        self.ease.activated.connect(lambda i: self.apply_easing(self.ease.itemData(i)))
+        self.ease.setAccessibleName('Motion to next key')
+        options.addWidget(self.ease)
+        self.discard = QPushButton('Discard change')
+        self.discard.clicked.connect(self.cancel_draft)
+        options.addWidget(self.discard)
         self.reset = QPushButton()
         self.reset.clicked.connect(self.clear)
         options.addWidget(self.reset)
+
+    def center(self):
+        self.set_frame(0.5, 0.5, self.window.video.canvas.crop[2])
+
+    def full_size(self):
+        self.set_frame(*self.window.video.canvas.crop[:2], 1.0)
+
+    def cancel_draft(self):
+        self.draft = None
+        self.sync(self.window.cursor_time())
 
     def target(self):
         w = self.window
@@ -87,17 +134,88 @@ class CropPanel(QWidget):
         self.window.player.pause()
         self.window.begin_change()
 
-    def nearby(self, t):
-        clip = self.target()
-        if clip:
-            return next((k for k in clip.keys if abs(k[0] - t) < 0.55 / self.window.fps), None)
+    def frame_time(self, t):
+        w = self.window
+        frames = w.current_window.frames if w.current_window and not w.switching else ()
+        i = bisect_right(frames, t + 0.0006) - 1
+        if i >= 0 and t - frames[i] < 1.5 / w.fps:
+            return frames[i]
+        return max(0, int(t * w.fps + 0.001) / w.fps)
+
+    def context(self, t):
+        w = self.window
+        clip = self.target() or w.edit.at(t)
+        if not clip or not clip.start <= t < clip.end:
+            return None, t, None
+        t = max(clip.start, self.frame_time(t))
+        key = min(clip.keys, key=lambda k: abs(k[0] - t), default=None)
+        if key and abs(key[0] - t) < 0.51 / w.fps:
+            return clip, key[0], key
+        return clip, t, None
 
     def navigate(self, direction):
         w = self.window
-        t = w.cursor_time()
-        times = [k[0] for k in self.target().keys if (k[0] - t) * direction > 0.55 / w.fps]
+        t = self.context(w.cursor_time())[1]
+        times = [
+            k[1]
+            for k in w.timeline.keys
+            if (k[1] - t) * direction > 0.5 / w.fps and (not self.target() or k[0] == self.target().uid)
+        ]
         if times:
             w.jump_highlight(min(times) if direction > 0 else max(times))
+
+    def pick_key(self, key, modifiers):
+        w = self.window
+        i = next((i for i, c in enumerate(w.edit.sections) if c.uid == key[0]), None)
+        if i is None:
+            return
+        w.pick_section(i)
+        w.scope.setCurrentIndex(i + 1)
+        w.inspector.setCurrentIndex(1)
+        self.editing.setChecked(True)
+        w.jump_highlight(key[1])
+        self.sync(key[1])
+
+    def intervals(self, selected):
+        for clip in self.window.edit.sections:
+            for i, (left, right) in enumerate(itertools.pairwise(clip.keys)):
+                if (clip.uid, left[0]) in selected and (
+                    len(selected) == 1 or (clip.uid, right[0]) in selected
+                ):
+                    yield clip, i
+
+    def key_menu(self, key, point):
+        selection = set(self.window.timeline.selected_keys)
+        count = sum(1 for _ in self.intervals(selection))
+        menu = QMenu(self)
+        menu.addSection(
+            f'Motion between selected keys ({count})' if len(selection) > 1 else 'Motion to next key'
+        )
+        actions = {}
+        for mode, title in EASING.items():
+            action = menu.addAction(title)
+            action.setEnabled(bool(count))
+            actions[action] = mode
+        menu.addSeparator()
+        remove = menu.addAction('Remove selected keys' if len(selection) > 1 else 'Remove key')
+        chosen = menu.exec(point)
+        if chosen in actions:
+            self.apply_easing(actions[chosen], selection)
+        elif chosen == remove:
+            self.remove(selection)
+        menu.deleteLater()
+
+    def apply_easing(self, mode, selection=None):
+        w = self.window
+        if selection is None:
+            clip, _, key = self.context(w.cursor_time())
+            if not key:
+                return
+            selection = {(clip.uid, key[0])}
+        with w.changing():
+            for clip, i in self.intervals(selection):
+                clip.change_curve(i, mode)
+            self.changed()
 
     def sync(self, t):
         w = self.window
@@ -105,7 +223,10 @@ class CropPanel(QWidget):
         canvas = w.video.canvas
         enabled = bool(edit and edit.portrait)
         editing = (
-            enabled and self.editing.isChecked() and w.adjust_button.isChecked() and not w.preview_mode
+            enabled
+            and self.editing.isChecked()
+            and w.inspector.currentIndex() == 1
+            and not w.preview_mode
         )
         with QSignalBlocker(self.enabled):
             self.enabled.setChecked(enabled)
@@ -114,32 +235,52 @@ class CropPanel(QWidget):
         self.options.setVisible(bool(editing))
         frame = None
         if enabled:
-            clip = self.target() if editing else edit.at(t)
+            clip = edit.at(t)
             frame = clip.framing(t, edit.crop) if clip else edit.crop
-            if editing:
-                inside = not clip or clip.start <= t <= clip.end
-                self.hint.setText(
-                    (
-                        'Drag to pan · Zoom below'
-                        if clip
-                        else 'Drag to pan · Select a section above to add keyframes.'
-                    )
-                    if inside
-                    else 'Move the playhead inside this section.'
-                )
-                self.zoom.setEnabled(inside)
-                with QSignalBlocker(self.zoom):
-                    self.zoom.setValue(round(100 / frame[2]))
-                self.readout.setText(f'{1 / frame[2]:.2f}×')
-                self.reset.setText('Use global crop' if clip else 'Center and reset crop')
-                self.keys.setVisible(bool(clip))
-                if clip:
-                    self.key.setText(
-                        ('Remove' if self.nearby(t) else 'Add') + f' key  ·  {len(clip.keys)}'
-                    )
-                    self.key.setEnabled(inside)
-                    self.previous.setEnabled(any(k[0] < t - 0.55 / w.fps for k in clip.keys))
-                    self.next.setEnabled(any(k[0] > t + 0.55 / w.fps for k in clip.keys))
+        if editing:
+            target = self.target()
+            clip, t, key = self.context(t)
+            inside = not target or bool(clip)
+            self.options.setEnabled(inside)
+            if clip:
+                frame = clip.framing(t, edit.crop)
+            if self.draft and (not clip or self.draft[:2] != (clip.uid, t)):
+                self.draft = None
+            if self.draft:
+                frame = self.draft[2]
+            self.hint.setText(
+                'Drag corners or edges to resize. Shift locks movement to one axis.'
+                if inside
+                else 'Move the playhead inside this section.'
+            )
+            with QSignalBlocker(self.zoom):
+                self.zoom.setValue(round(100 / frame[2]))
+            self.readout.setText(f'{1 / frame[2]:.2f}×')
+            self.reset.setText('Use global crop' if target else 'Reset global crop')
+            self.key.setText('Update key' if key and self.draft else 'Key saved' if key else 'Add key')
+            self.key.setEnabled(bool(clip and (not key or self.draft)))
+            self.delete.setEnabled(bool(key))
+            self.discard.setVisible(bool(self.draft))
+            times = [k[1] for k in w.timeline.keys if not target or k[0] == target.uid]
+            self.previous.setEnabled(any(v < t - 0.5 / w.fps for v in times))
+            self.next.setEnabled(any(v > t + 0.5 / w.fps for v in times))
+            index = clip.keys.index(key) if key else -1
+            outgoing = key and index + 1 < len(clip.keys)
+            self.ease.setVisible(bool(outgoing))
+            if outgoing:
+                self.ease.setCurrentIndex(self.ease.findData(clip.curve(index)[0]))
+            if clip:
+                title = w.section_title(edit.sections.index(clip))
+                info = f'{title} · {len(clip.keys)} keys'
+                if self.draft:
+                    info += '\nUnsaved framing. Apply before moving away.'
+                if outgoing:
+                    info += f'\nMotion to {timecode(clip.keys[index + 1][0], True)}'
+            else:
+                info = 'Move to kept footage to add a key.'
+            self.key_info.setText(info)
+        else:
+            self.draft = None
         switch = bool(canvas.crop) != enabled
         if canvas.crop != frame or canvas.edit_crop != editing:
             canvas.crop = frame
@@ -150,32 +291,31 @@ class CropPanel(QWidget):
 
     def changed(self):
         w = self.window
+        w.timeline.set_keys(w.edit.sections if w.edit.portrait else [])
         self.sync(w.cursor_time())
         w.save_timer.start()
         w.settings_changed()
 
-    def set_frame(self, x, y, size, force_key=False):
+    def set_frame(self, x, y, size):
         w = self.window
-        clip = self.target()
-        t = w.cursor_time()
-        if clip and not clip.start <= t <= clip.end:
+        clip, t, _ = self.context(w.cursor_time())
+        if self.target() and not clip:
+            return
+        width, height = w.recording.video.width, w.recording.video.height
+        size = max(0.1, min(1.0, size))
+        left, top, bw, bh = portrait_box(width, height, (x, y, size))
+        frame = ((left + bw / 2) / width, (top + bh / 2) / height, size)
+        if clip and (clip.keys or (not self.target() and clip.crop)):
+            self.draft = (clip.uid, t, frame)
+            self.sync(w.cursor_time())
             return
         with w.changing():
-            width, height = w.recording.video.width, w.recording.video.height
-            left, top, bw, bh = portrait_box(width, height, (x, y, size))
-            frame = ((left + bw / 2) / width, (top + bh / 2) / height, size)
-            if not clip:
-                w.edit.crop = frame
-            elif clip.keys or force_key:
-                key = self.nearby(t)
-                if key:
-                    clip.keys.remove(key)
-                    t = key[0]
-                clip.keys.append((t, *frame))
-                clip.keys.sort()
-            else:
+            if self.target():
                 clip.crop = frame
-            self.changed()
+            else:
+                w.edit.crop = frame
+            self.sync(w.cursor_time())
+            w.save_timer.start()
 
     def move_frame(self, dx, dy):
         x, y, size = self.window.video.canvas.crop
@@ -187,23 +327,44 @@ class CropPanel(QWidget):
 
     def toggle_key(self):
         w = self.window
-        key = self.nearby(w.cursor_time())
+        clip, t, _ = self.context(w.cursor_time())
+        if not clip:
+            return
+        with w.changing():
+            frame = (
+                self.draft[2]
+                if self.draft and self.draft[:2] == (clip.uid, t)
+                else clip.framing(t, w.edit.crop)
+            )
+            clip.put_key(t, frame)
+            self.draft = None
+            w.timeline.selected_keys = {(clip.uid, t)}
+            w.timeline.key_anchor = (clip.uid, t)
+            self.changed()
+
+    def delete_key(self):
+        clip, t, key = self.context(self.window.cursor_time())
         if key:
-            with w.changing():
-                clip = self.target()
-                clip.keys.remove(key)
-                if not clip.keys:
-                    clip.crop = key[1:]
-                self.changed()
-        else:
-            self.set_frame(*w.video.canvas.crop, force_key=True)
+            self.remove({(clip.uid, t)})
+
+    def remove(self, selection):
+        w = self.window
+        with w.changing():
+            for clip in w.edit.sections:
+                for i in reversed(range(len(clip.keys))):
+                    if (clip.uid, clip.keys[i][0]) in selection:
+                        clip.remove_key(i)
+            self.draft = None
+            self.changed()
 
     def clear(self):
         with self.window.changing():
             clip = self.target()
             if clip:
                 clip.keys.clear()
+                clip.curves.clear()
                 clip.crop = None
             else:
                 self.window.edit.crop = (0.5, 0.5, 1.0)
+            self.draft = None
             self.changed()

@@ -36,6 +36,56 @@ class InteractionTests(unittest.TestCase):
     def tearDown(self):
         self.timeline.close()
 
+    def test_fit_and_select_section_keys(self):
+        from steam_saver.edit import Section
+
+        t = self.timeline
+        t.fit_kept()
+        self.assertLess(t.offset, 10)
+        self.assertGreater(t.offset + t.span, 60)
+        self.assertLess(t.span, 60)
+        clip = Section(10, 20, keys=[(i, 0.5, 0.5, 1) for i in (11, 14, 18)])
+        t.set_keys([clip])
+        for time, modifier, count in [
+            (11, Qt.NoModifier, 1),
+            (18, Qt.ShiftModifier, 3),
+            (14, Qt.ControlModifier, 2),
+        ]:
+            QTest.mouseClick(t, Qt.LeftButton, modifier, QPoint(round(t.x(time)), OUTPUT + 23))
+            self.assertEqual(len(t.selected_keys), count)
+
+    def test_crop_resize_and_axis_lock(self):
+        canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
+        canvas.resize(668, 388)
+        canvas.crop = (0.5, 0.5, 1)
+        canvas.edit_crop = True
+        box = canvas.crop_rect()
+        self.assertLess(box.bottom(), canvas.height() - 10)
+        for corner, sides in [
+            (box.topLeft(), (-1, -1)),
+            (box.topRight(), (1, -1)),
+            (box.bottomRight(), (1, 1)),
+            (box.bottomLeft(), (-1, 1)),
+        ]:
+            self.assertEqual(canvas.grip(corner + QPointF(sides[0] * 12, sides[1] * 12)), sides)
+        seen = []
+        canvas.cropChange.connect(lambda *args: seen.append(args))
+        canvas.initial_box = box
+        canvas.crop_handle = (1, 1)
+        canvas.crop_drag(QPointF(-50, -80), False)
+        canvas.crop = seen[-1]
+        new = canvas.crop_rect()
+        self.assertAlmostEqual(new.top(), box.top())
+        self.assertAlmostEqual(new.left(), box.left())
+        self.assertLess(new.width(), box.width())
+        self.assertEqual(canvas.grip(QPointF(new.right() + 8, new.center().y())), (1, 0))
+        canvas.initial_box = new
+        canvas.crop_handle = (0, 0)
+        canvas.axis = None
+        canvas.crop_drag(QPointF(26, 11), True)
+        self.assertAlmostEqual(seen[-1][1], canvas.crop[1])
+        self.assertGreater(seen[-1][0], canvas.crop[0])
+
     def test_move_output_and_scrub_are_independent(self):
         t = self.timeline
         changes, seeks = [], []

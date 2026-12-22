@@ -20,6 +20,8 @@ HEIGHT = 32
 
 
 class Timeline(QWidget):
+    keyPicked = Signal(object, object)
+    keyMenu = Signal(object, object)
     rename = Signal(int)
     menu = Signal(int, object)
     seek = Signal(float)
@@ -43,6 +45,9 @@ class Timeline(QWidget):
         self.peaks = None
         self.wave_cache = None
         self.sections = []
+        self.keys = []
+        self.selected_keys = set()
+        self.key_anchor = None
         self.names = []
         self.active = -1
         self.markers = []
@@ -62,6 +67,30 @@ class Timeline(QWidget):
 
     def time(self, x):
         return min(self.duration, max(0, self.offset + (x - 18) / max(1, self.width() - 36) * self.span))
+
+    def fit_kept(self):
+        if not self.sections:
+            return
+        a = min(x for x, _ in self.sections)
+        b = max(y for _, y in self.sections)
+        span = min(self.duration, max(4 * self.frame, (b - a) * 1.12))
+        self.zoom = self.duration / span
+        self.offset = max(0, min(self.duration - span, (a + b - span) / 2))
+        self.viewChanged.emit()
+        self.update()
+
+    def set_keys(self, sections):
+        self.keys = sorted(((s.uid, k[0]) for s in sections for k in s.keys), key=lambda item: item[1])
+        self.selected_keys.intersection_update(self.keys)
+        self.update()
+
+    def key_at(self, x, y):
+        if abs(y - (OUTPUT + HEIGHT - 9)) <= 10:
+            return min(
+                (k for k in self.keys if abs(self.x(k[1]) - x) <= 8),
+                key=lambda k: abs(self.x(k[1]) - x),
+                default=None,
+            )
 
     def set_zoom(self, zoom, anchor=None):
         anchor = self.position if anchor is None else anchor
@@ -140,7 +169,7 @@ class Timeline(QWidget):
                 p.setPen(QColor('#cef6e7'))
                 title = self.names[i] if i < len(self.names) else f'{i + 1:02}'
                 p.drawText(
-                    rect.adjusted(8, 0, -3, 0),
+                    rect.adjusted(8, -6 if self.keys else 0, -3, -6 if self.keys else 0),
                     Qt.AlignVCenter,
                     p.fontMetrics().elidedText(title, Qt.ElideRight, int(size) - 12),
                 )
@@ -181,6 +210,19 @@ class Timeline(QWidget):
             p.drawPolygon(QPolygonF([QPointF(x - 6, 47), QPointF(x + 6, 47), QPointF(x, 55)]))
             p.fillRect(QRectF(x - 1, 48, 2, 105), QColor('#f6f9ff'))
 
+        for key in self.keys:
+            x, y = self.x(key[1]), OUTPUT + HEIGHT - 9
+            if 17 <= x <= self.width() - 17:
+                selected = key in self.selected_keys
+                r = 7 if selected else 5
+                p.setPen(QColor('#ffffff' if selected else '#43350d'))
+                p.setBrush(QColor('#ffdb42'))
+                p.drawPolygon(
+                    QPolygonF(
+                        [QPointF(x - r, y), QPointF(x, y - r), QPointF(x + r, y), QPointF(x, y + r)]
+                    )
+                )
+
     def marker_at(self, x, y):
         if 18 <= y < 46:
             nearby = [
@@ -216,6 +258,8 @@ class Timeline(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         x, y = event.position().toTuple()
+        if self.key_at(x, y):
+            return
         _action, i = self.hit(x, y)
         if event.button() == Qt.LeftButton and i >= 0:
             self.rename.emit(i)
@@ -232,6 +276,28 @@ class Timeline(QWidget):
             self.drag = 'pan'
             self.setCursor(Qt.ClosedHandCursor)
             return
+        key = self.key_at(x, y)
+        if key and button in (Qt.LeftButton, Qt.RightButton):
+            if button == Qt.RightButton:
+                if key not in self.selected_keys:
+                    self.selected_keys = {key}
+                    self.key_anchor = key
+                self.keyMenu.emit(key, event.globalPosition().toPoint())
+            else:
+                if event.modifiers() & Qt.ShiftModifier and self.key_anchor in self.keys:
+                    i, j = sorted((self.keys.index(key), self.keys.index(self.key_anchor)))
+                    self.selected_keys = set(self.keys[i : j + 1])
+                elif event.modifiers() & Qt.ControlModifier:
+                    self.selected_keys.symmetric_difference_update([key])
+                    self.key_anchor = key
+                else:
+                    self.selected_keys = {key}
+                    self.key_anchor = key
+                if key in self.selected_keys:
+                    self.keyPicked.emit(key, event.modifiers())
+            self.update()
+            return
+        self.selected_keys.clear()
         action, index = self.hit(x, y)
         if button == Qt.RightButton:
             if index >= 0:
@@ -284,6 +350,13 @@ class Timeline(QWidget):
     def mouseMoveEvent(self, event):
         x, y = event.position().toTuple()
         if not self.drag:
+            key = self.key_at(x, y)
+            if key:
+                self.setCursor(Qt.PointingHandCursor)
+                self.setToolTip(
+                    f'Crop key · {timecode(key[1], True)}\nClick to edit · Shift range · Ctrl toggle · Right-click for easing'
+                )
+                return
             action, _ = self.hit(x, y)
             marker = self.marker_at(x, y)
             self.setCursor(

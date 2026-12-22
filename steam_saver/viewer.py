@@ -1,7 +1,7 @@
 """Native playback at fit, with a shared zoomable canvas for inspection and comparison."""
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut, QWindow
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QShortcut, QWindow
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -22,7 +22,7 @@ from .edit import portrait_box
 
 class Canvas(QWidget):
     cropStart = Signal()
-    cropMove = Signal(float, float)
+    cropChange = Signal(float, float, float)
     cropEnd = Signal()
     zoomChanged = Signal(float)
     splitChanged = Signal(int)
@@ -41,6 +41,7 @@ class Canvas(QWidget):
         self.crop = None
         self.edit_crop = False
         self.drag_crop = False
+        self.crop_handle = (0, 0)
         self.precision = 0.1
         self.setMouseTracking(True)
         self.setMinimumSize(250, 140)
@@ -53,7 +54,11 @@ class Canvas(QWidget):
 
     def fit_scale(self):
         source = self.source()
-        return min(self.width() / max(1, source.width()), self.height() / max(1, source.height()))
+        margin = 28 if self.edit_crop else 0
+        return min(
+            (self.width() - margin) / max(1, source.width()),
+            (self.height() - margin) / max(1, source.height()),
+        )
 
     def bounds(self):
         size = self.source().size() * (self.fit_scale() * self.zoom)
@@ -88,11 +93,82 @@ class Canvas(QWidget):
         if e.button() == Qt.LeftButton:
             self.set_zoom(1)
 
+    def crop_rect(self):
+        dest = self.bounds()
+        return QRectF(*portrait_box(dest.width(), dest.height(), self.crop)).translated(dest.topLeft())
+
+    def grip(self, point):
+        if not self.crop or not self.edit_crop or self.image.isNull():
+            return 0, 0
+        box = self.crop_rect()
+        x, y = point.x(), point.y()
+        if not box.adjusted(-15, -15, 15, 15).contains(point):
+            return 0, 0
+
+        def side(v, start, end):
+            if start + (end - start) * 0.34 < v < end - (end - start) * 0.34:
+                return 0
+            return -1 if abs(v - start) <= 15 else 1 if abs(v - end) <= 15 else 0
+
+        sx, sy = side(x, box.left(), box.right()), side(y, box.top(), box.bottom())
+        if sx and sy:
+            return sx, sy
+        if not box.adjusted(-10, -10, 10, 10).contains(point):
+            return 0, 0
+        return sx, sy
+
+    def crop_drag(self, delta, lock):
+        dest = self.bounds()
+        box = self.initial_box
+        sx, sy = self.crop_handle
+        dx, dy = delta.x(), delta.y()
+        center = box.center()
+        h = box.height()
+        if not (sx or sy):
+            if lock:
+                if self.axis is None and max(abs(dx), abs(dy)) >= 2:
+                    self.axis = 'x' if abs(dx) >= abs(dy) else 'y'
+                if self.axis == 'x':
+                    dy = 0
+                else:
+                    dx = 0
+            else:
+                self.axis = None
+            center += QPointF(dx, dy)
+        else:
+            # Project corner motion onto the diagonal. Edges resize around their midpoint.
+            ratio = 9 / 16
+            change = (dx * sx * ratio + dy * sy) / (sx * sx * ratio * ratio + sy * sy)
+            max_h = min(dest.height(), dest.width() / ratio)
+            limit = max_h
+            if sx:
+                room = dest.right() - box.left() if sx > 0 else box.right() - dest.left()
+                limit = min(limit, room / ratio)
+            if sy:
+                room = dest.bottom() - box.top() if sy > 0 else box.bottom() - dest.top()
+                limit = min(limit, room)
+            h = max(0.1 * max_h, min(h + change, limit))
+            center += QPointF(sx * ratio, sy) * ((h - box.height()) / 2)
+        center -= dest.topLeft()
+        self.cropChange.emit(
+            center.x() / dest.width(),
+            center.y() / dest.height(),
+            h / min(dest.height(), dest.width() * 16 / 9),
+        )
+
     def mousePressEvent(self, e):
         if e.button() in (Qt.LeftButton, Qt.MiddleButton):
             self.origin = e.position()
-            self.drag_crop = self.edit_crop and e.button() == Qt.LeftButton
+            self.drag_crop = (
+                self.edit_crop
+                and self.crop is not None
+                and not self.image.isNull()
+                and e.button() == Qt.LeftButton
+            )
             if self.drag_crop:
+                self.crop_handle = self.grip(self.origin)
+                self.initial_box = self.crop_rect()
+                self.axis = None
                 self.cropStart.emit()
             self.dividing = (
                 e.button() == Qt.LeftButton
@@ -102,6 +178,16 @@ class Canvas(QWidget):
 
     def mouseMoveEvent(self, e):
         if self.origin is None:
+            sx, sy = self.grip(e.position())
+            if sx or sy:
+                self.setCursor(
+                    (Qt.SizeFDiagCursor if sx == sy else Qt.SizeBDiagCursor)
+                    if sx and sy
+                    else Qt.SizeHorCursor
+                    if sx
+                    else Qt.SizeVerCursor
+                )
+                return
             near = (
                 self.encoded is not None and abs(self.width() * self.split / 100 - e.position().x()) < 12
             )
@@ -116,14 +202,11 @@ class Canvas(QWidget):
             self.splitChanged.emit(round(e.position().x() * 100 / self.width()))
         else:
             self.setCursor(Qt.ClosedHandCursor)
-            delta = (e.position() - self.origin) * (
-                self.precision if e.modifiers() & Qt.ShiftModifier else 1
-            )
+            delta = e.position() - self.origin
             if self.drag_crop:
-                r = self.bounds()
-                self.cropMove.emit(delta.x() / max(1, r.width()), delta.y() / max(1, r.height()))
-            else:
-                self.pan += delta
+                self.crop_drag(delta, bool(e.modifiers() & Qt.ShiftModifier))
+                return
+            self.pan += delta * (self.precision if e.modifiers() & Qt.ShiftModifier else 1)
             self.origin = e.position()
             self.update()
 
@@ -166,14 +249,17 @@ class Canvas(QWidget):
             ):
                 if w > 0 and h > 0:
                     p.fillRect(QRectF(x, y, w, h), shade)
-            p.setPen(QColor('#60e5eb'))
-            p.drawRect(frame)
+            p.setPen(QPen(QColor('#60e5eb'), 2))
+            p.drawRect(frame.adjusted(1, 1, -1, -1))
             p.setPen(QColor(255, 255, 255, 90))
             for fraction in (1 / 3, 2 / 3):
                 x = frame.left() + frame.width() * fraction
                 y = frame.top() + frame.height() * fraction
                 p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()))
                 p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y))
+            for point in (frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()):
+                p.fillRect(QRectF(point.x() - 6, point.y() - 6, 12, 12), QColor('#09232c'))
+                p.fillRect(QRectF(point.x() - 5, point.y() - 5, 10, 10), QColor('#73eff0'))
         if self.encoded is not None:
             x = round(self.width() * self.split / 100)
             p.setClipRect(x, 0, self.width() - x, self.height())

@@ -220,8 +220,7 @@ def exercise(window):
     assert window.export_button.isEnabled()
     window.set_source_position(20, False)
     yield lambda: not window.switching
-    window.adjust_button.setChecked(True)
-    window.adjust_panel.show()
+    window.inspector.setCurrentIndex(1)
     window.scope.setCurrentIndex(1)
     crop = window.crop_panel
     crop.enabled.click()
@@ -231,9 +230,16 @@ def exercise(window):
     window.jump_highlight(22)
     yield lambda: abs(window.source_position() - 22) < 0.06
     crop.zoom.setValue(170)
+    assert len(window.edit.sections[0].keys) == 1
+    crop.key.click()
     assert len(window.edit.sections[0].keys) == 2
     crop.move_frame(0.1, 0)
+    assert crop.key.text() == 'Update key' and window.edit.sections[0].keys[-1][1] == 0.5
+    crop.key.click()
     assert window.edit.sections[0].keys[-1][1] > 0.55
+    assert len(timeline.keys) == 2
+    crop.apply_easing('both', set(timeline.keys))
+    assert window.edit.sections[0].curve(0)[0] == 'both'
     crop.editing.click()
     assert not window.video.canvas.edit_crop
     window.preview_quality()

@@ -509,6 +509,9 @@ class MainWindow(QMainWindow):
         row.addWidget(
             tool('add', 'Zoom into timeline', lambda: self.timeline.set_zoom(self.timeline.zoom * 2))
         )
+        self.fit_sections = button('Fit kept', self.timeline.fit_kept)
+        self.fit_sections.setToolTip('Zoom to all kept sections  ·  F')
+        row.addWidget(self.fit_sections)
         row.addWidget(tool('fit', 'Fit recording', lambda: self.timeline.set_zoom(1)))
         content.addLayout(row)
         self.overview = Overview(self.timeline)
@@ -564,17 +567,28 @@ class MainWindow(QMainWindow):
         side = QWidget()
         sidebar = QVBoxLayout(side)
         sidebar.setContentsMargins(14, 6, 14, 12)
-        sidebar.setSpacing(9)
+        sidebar.setSpacing(12)
+        self.inspector = QTabBar()
+        for title in ('Export', 'Crop', 'Color'):
+            self.inspector.addTab(title)
+        self.inspector.setExpanding(True)
+        self.inspector.setDrawBase(False)
+        sidebar.addWidget(self.inspector)
+        self.encode_panel = QWidget()
+        encoding = QVBoxLayout(self.encode_panel)
+        encoding.setSpacing(12)
+        encoding.setContentsMargins(0, 0, 0, 0)
+        sidebar.addWidget(self.encode_panel)
         row = QHBoxLayout()
-        row.addWidget(label('EXPORT', 'section'))
+        row.addWidget(label('ENCODING', 'section'))
         row.addStretch()
         row.addWidget(label('MP4   /   H.264', 'subtitle'))
-        sidebar.addLayout(row)
+        encoding.addLayout(row)
         self.profile = Choice()
         self.profile.addItems([*PROFILES, 'Custom'])
         self.profile.model().item(len(PROFILES)).setEnabled(False)
         self.profile.setAccessibleName('Export preset')
-        sidebar.addWidget(self.profile)
+        encoding.addWidget(self.profile)
         self.form = QFormLayout()
         self.form.setSpacing(8)
         self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
@@ -649,17 +663,15 @@ class MainWindow(QMainWindow):
         self.preset.setCurrentIndex(1)
         self.audio_tracks = choice('Audio', [])
         self.audio_tracks.currentIndexChanged.connect(self.change_audio)
-        sidebar.addLayout(self.form)
+        encoding.addLayout(self.form)
         self.estimate = label('', 'subtitle')
         self.estimate.setWordWrap(True)
-        sidebar.addWidget(self.estimate)
-        self.adjust_button = button('Image and crop', self.toggle_adjust)
-        self.adjust_button.setCheckable(True)
-        self.adjust_button.setIcon(icon('settings'))
-        sidebar.addWidget(self.adjust_button)
+        encoding.addWidget(self.estimate)
         self.adjust_panel = QWidget()
         sliders = QVBoxLayout(self.adjust_panel)
         sliders.setContentsMargins(0, 0, 0, 0)
+        sliders.setSpacing(12)
+        sliders.addWidget(label('APPLY TO', 'section'))
         self.scope = Choice()
         self.scope.setAccessibleName('Apply image adjustments to')
         self.scope.addItem('Entire recording')
@@ -668,9 +680,16 @@ class MainWindow(QMainWindow):
         sliders.addWidget(self.scope)
         self.scope_note = label('Cyan values override global settings.', 'subtitle')
         self.scope_note.hide()
-        sliders.addWidget(self.scope_note)
+
         self.crop_panel = CropPanel(self)
         sliders.addWidget(self.crop_panel)
+        self.color_panel = QWidget()
+        sliders.addWidget(self.color_panel)
+        sliders = QVBoxLayout(self.color_panel)
+        sliders.setSpacing(16)
+        sliders.setContentsMargins(0, 0, 0, 0)
+        sliders.addWidget(label('COLOR CORRECTION', 'section'))
+        sliders.addWidget(self.scope_note)
         self.adjustments = {}
         self.readouts = {}
         for key, (low, high, default) in CHANNELS.items():
@@ -693,11 +712,16 @@ class MainWindow(QMainWindow):
         self.reset_image = button('Reset global settings', self.reset_adjustments)
         sliders.addWidget(self.reset_image)
         self.adjust_panel.hide()
+        self.inspector.currentChanged.connect(self.change_inspector)
         sidebar.addWidget(self.adjust_panel)
         self.quality_button = button('Compare export quality', self.preview_quality)
         self.quality_button.setToolTip('Encode a temporary sample near the playhead  ·  Ctrl+P')
         sidebar.addWidget(self.quality_button)
-        sidebar.addSpacing(6)
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet('background:#304155;')
+        sidebar.addWidget(divider)
+        sidebar.addSpacing(1)
         sidebar.addWidget(label('SAVE TO', 'section'))
         row = QHBoxLayout()
         self.destination = QLineEdit()
@@ -794,6 +818,7 @@ class MainWindow(QMainWindow):
                     self.playlist = None
                     self.timeline.peaks = None
                     self.timeline.sections = []
+                    self.timeline.set_keys([])
                     self.timeline.active = -1
                     self.timeline.markers = []
                     self.timeline.setEnabled(False)
@@ -879,6 +904,7 @@ class MainWindow(QMainWindow):
         self.timeline.peaks = None
         self.silence_button.setEnabled(False)
         self.timeline.sections = []
+        self.timeline.set_keys([])
         self.timeline.markers = []
         self.timeline.setEnabled(False)
         self.cuts_list.clear()
@@ -1095,7 +1121,8 @@ class MainWindow(QMainWindow):
 
     def first_frame(self, frame):
         if self.edit and frame.isValid() and frame.startTime() >= 0:
-            self.show_colors(self.window_offset + frame.startTime() / 1e6)
+            t = self.window_offset + frame.startTime() / 1e6
+            self.show_colors(t)
         if self.loading_source and not self.awaiting_media and frame.isValid():
             self.loading_source = False
             self.switching = False
@@ -1630,6 +1657,7 @@ class MainWindow(QMainWindow):
         if not source or self.before is not None or self.timeline.drag:
             return
         destination.append(self.snapshot())
+        self.crop_panel.draft = None
         self.edit, selection, self.timeline.active, scope = source.pop()
         self.preview_mode = None
         self.set_selection(*selection)
@@ -1748,6 +1776,8 @@ class MainWindow(QMainWindow):
             return
         kept = self.edit.kept()
         self.timeline.sections = kept
+        self.timeline.set_keys(self.edit.sections if self.edit.portrait else [])
+        self.fit_sections.setEnabled(bool(kept))
         self.timeline.names = [self.section_title(i) for i in range(len(kept))]
         self.overview.update()
         self.timeline.update()
@@ -1815,9 +1845,13 @@ class MainWindow(QMainWindow):
             ranges.append((after[0][0], min(after[0][1], after[0][0] + 2)))
         self.preview_ranges(ranges)
 
-    def toggle_adjust(self, checked):
-        self.adjust_panel.setVisible(checked)
+    def change_inspector(self, index):
+        self.encode_panel.setVisible(index == 0)
+        self.adjust_panel.setVisible(index != 0)
+        self.crop_panel.setVisible(index == 1)
+        self.color_panel.setVisible(index == 2)
         self.crop_panel.sync(self.cursor_time())
+        self.sidebar.verticalScrollBar().setValue(0)
 
     def refresh_scope(self):
         local = self.scope.currentIndex() > 0
@@ -1850,15 +1884,10 @@ class MainWindow(QMainWindow):
         self.reset_image.setText('Use global settings' if section else 'Reset global settings')
         self.reset_image.setEnabled(bool(local) if section else values != DEFAULTS)
         self.scope_note.setVisible(bool(section))
-        self.adjust_button.setText(
-            'Image and crop'
-            + (
-                '  •'
-                if self.edit
-                and (self.edit.adjustments != DEFAULTS or any(s.colors for s in self.edit.sections))
-                else ''
-            )
+        changed = self.edit and (
+            self.edit.adjustments != DEFAULTS or any(s.colors for s in self.edit.sections)
         )
+        self.inspector.setTabText(2, 'Color •' if changed else 'Color')
         self.show_colors(self.cursor_time() if self.playlist else 0)
 
     def show_colors(self, position):
