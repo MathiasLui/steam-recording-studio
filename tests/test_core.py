@@ -38,7 +38,9 @@ class EditTests(unittest.TestCase):
 
     def test_section_union_removal_and_gaps(self):
         edit = Edit(100)
-        edit.replace_kept([(60, 90), (15, 20), (10, 16)])
+        edit.sections.clear()
+        edit.add(60, 90)
+        edit.add(10, 20)
         self.assertEqual(edit.kept(), [(10, 20), (60, 90)])
         self.assertEqual(edit.excluded(), [(0, 10), (20, 60), (90, 100)])
         edit.subtract((18, 75))
@@ -46,26 +48,52 @@ class EditTests(unittest.TestCase):
         edit.subtract((0, 100))
         self.assertEqual(edit.kept(), [])
         self.assertEqual(edit.excluded(), [(0, 100)])
-        edit.replace_kept([(15, 18)])
+        edit.add(15, 18)
         self.assertEqual(edit.kept(), [(15, 18)])
 
     def test_override_inheritance_split_move_merge_and_reload(self):
         edit = Edit(90)
         edit.adjustments['Gamma'] = 85
-        edit.overrides[0, 90] = {'Brightness': 15}
+        edit.sections[0].colors = {'Brightness': 15}
         edit.subtract((20, 60))
-        edit.overrides[60, 90]['Brightness'] = 35
+        edit.sections[1].colors['Brightness'] = 35
         self.assertEqual(edit.colors_at(10)['Brightness'], 15)
         self.assertEqual(edit.colors_at(20)['Brightness'], 0)
-        edit.replace_kept([(0, 20), (25, 40)], moved=(1, (25, 40)))
+        edit.sections[1] = edit.sections[1].piece(25, 40)
         self.assertEqual(edit.colors_at(30)['Brightness'], 35)
         self.assertEqual(edit.colors_at(30)['Gamma'], 85)
         self.assertEqual(Edit.from_dict(90, json.loads(json.dumps(edit.to_dict()))), edit)
-        edit.replace_kept([(0, 20), (15, 30)], moved=(1, (15, 30)))
-        self.assertEqual(edit.kept(), [(0, 30)])
-        self.assertEqual(edit.overrides, {(0, 30): {'Brightness': 35}})
+        edit.merge([0, 1], 1, 0, 40)
+        self.assertEqual(edit.kept(), [(0, 40)])
+        self.assertEqual(edit.sections[0].colors, {'Brightness': 35})
         edit.subtract((0, 90))
-        self.assertFalse(edit.overrides)
+        self.assertFalse(edit.sections)
+
+    def test_order_and_adjacent_sections(self):
+        edit = Edit(100, 10, 20)
+        edit.sections[0].name = 'First'
+        edit.add(15, 30)
+        self.assertEqual(edit.kept(), [(10, 20), (20, 30)])
+        edit.sections.reverse()
+        edit.manual = True
+        edit.add(0, 40)
+        self.assertEqual(edit.kept(), [(20, 30), (10, 20), (0, 10), (30, 40)])
+        self.assertEqual(edit.excluded(), [(40, 100)])
+        edit.merge([0, 1], 1, 10, 30)
+        self.assertEqual(edit.sections[0].name, 'First')
+        self.assertEqual(Edit.from_dict(100, json.loads(json.dumps(edit.to_dict()))), edit)
+
+    def test_cut_motion_and_speed(self):
+        edit = Edit(10)
+        edit.sections[0].keys = [(0, 0.2, 0.5, 1), (10, 0.8, 0.5, 0.5)]
+        edit.split(6)
+        edit.sections[1].speed = 0.5
+        self.assertEqual(edit.output_duration, 14)
+        edit.remove_ranges([(4, 7)])
+        self.assertEqual(edit.kept(), [(0, 4), (7, 10)])
+        self.assertAlmostEqual(edit.sections[0].keys[-1][1], 0.44)
+        self.assertAlmostEqual(edit.sections[1].keys[0][1], 0.62)
+        self.assertEqual(edit.output_duration, 10)
 
     def test_old_edit_and_budget(self):
         edit = Edit.from_dict(

@@ -2,7 +2,9 @@
 
 import itertools
 import math
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field
+from uuid import uuid4
 
 CHANNELS = {'Brightness': (-75, 75, 0), 'Contrast': (0, 250, 100), 'Gamma': (25, 300, 100)}
 DEFAULTS = {name: bounds[2] for name, bounds in CHANNELS.items()}
@@ -35,94 +37,200 @@ def merge_ranges(ranges, duration):
     return result
 
 
+def gaps(ranges, start, end):
+    cursor = start
+    for a, b in sorted(ranges):
+        if b <= cursor:
+            continue
+        if a >= end:
+            break
+        if a - cursor >= 0.001:
+            yield cursor, a
+        cursor = max(cursor, b)
+    if end - cursor >= 0.001:
+        yield cursor, end
+
+
 @dataclass
-class Edit:
-    duration: float
-    start: float = 0
-    end: float | None = None
-    cuts: list[tuple[float, float]] = field(default_factory=list)
+class Section:
+    start: float
+    end: float
+    name: str = ''
+    colors: dict = field(default_factory=dict)
+    uid: str = field(default_factory=lambda: uuid4().hex)
+    speed: float = 1.0
+    sound: str = 'preserve'
+    # Framing is (horizontal center, vertical center, fraction of the largest crop).
+    crop: tuple | None = None
+    keys: list = field(default_factory=list)
 
-    adjustments: dict[str, int] = field(default_factory=DEFAULTS.copy)
-    overrides: dict[tuple[float, float], dict[str, int]] = field(default_factory=dict)
+    @property
+    def bounds(self):
+        return self.start, self.end
 
-    def __post_init__(self):
-        self.end = self.duration if self.end is None else self.end
+    def settings(self):
+        return self.colors, self.speed, self.sound, self.crop, self.keys
 
-    def kept(self):
-        cursor = self.start
-        result = []
-        for a, b in merge_ranges(self.cuts, self.duration):
-            if b <= cursor or a >= self.end:
-                continue
-            if a > cursor:
-                result.append((cursor, min(a, self.end)))
-            cursor = max(cursor, b)
-        if cursor < self.end - 0.001:
-            result.append((cursor, self.end))
+    def framing(self, t, default):
+        if not self.keys:
+            return self.crop or default
+        previous = self.keys[0]
+        if t <= previous[0]:
+            return previous[1:]
+        for key in self.keys[1:]:
+            if t <= key[0]:
+                progress = (t - previous[0]) / (key[0] - previous[0])
+                return tuple(a + (b - a) * progress for a, b in zip(previous[1:], key[1:]))
+            previous = key
+        return previous[1:]
+
+    def piece(self, a, b, *, move=False, fork=False):
+        result = deepcopy(self)
+        if fork:
+            result.uid = uuid4().hex
+        result.start, result.end = a, b
+        if self.keys:
+            if move:
+                result.keys = [(t + a - self.start, *v) for t, *v in self.keys]
+            else:
+                result.keys = [k for k in self.keys if a <= k[0] <= b]
+                for edge in (a, b):
+                    if self.keys[0][0] < edge < self.keys[-1][0] and not any(
+                        k[0] == edge for k in result.keys
+                    ):
+                        result.keys.append((edge, *self.framing(edge, None)))
+                if not result.keys:
+                    result.crop = self.framing(a, None)
+                result.keys.sort()
         return result
 
-    def replace_kept(self, sections, moved=None):
-        """Store the union as bounds plus gaps, compatible with saved edits."""
-        kept = merge_ranges(sections, self.duration)
-        # Splits inherit from their parent. On a merge prefer the moved section,
-        # then the section contributing the most footage.
-        if self.overrides:
-            previous = self.kept()
-            inherited = {}
-            for a, b in kept:
-                if moved and a <= moved[1][0] and b >= moved[1][1]:
-                    parent = previous[moved[0]]
-                else:
 
-                    def overlap(section, a=a, b=b):
-                        return min(b, section[1]) - max(a, section[0])
+@dataclass(init=False)
+class Edit:
+    duration: float
+    sections: list[Section]
+    adjustments: dict
+    manual: bool
+    portrait: bool
+    crop: tuple
 
-                    parent = max(previous, key=overlap)
-                    if overlap(parent) <= 0:
-                        continue
-                if parent in self.overrides:
-                    inherited[a, b] = self.overrides[parent].copy()
-            self.overrides = inherited
-        self.start = kept[0][0] if kept else 0
-        self.end = kept[-1][1] if kept else 0
-        self.cuts = [(left[1], right[0]) for left, right in itertools.pairwise(kept)]
+    def __init__(self, duration, start=0, end=None, cuts=()):
+        self.duration = duration
+        self.sections = [Section(a, b) for a, b in gaps(cuts, start, duration if end is None else end)]
+        self.manual = False
+        self.adjustments = DEFAULTS.copy()
+        self.portrait = False
+        self.crop = (0.5, 0.5, 1.0)
 
-    def colors_at(self, position):
-        for (start, end), values in self.overrides.items():
-            if start <= position < end:
-                return self.adjustments | values
-        return self.adjustments
+    def kept(self):
+        return [s.bounds for s in self.sections]
+
+    def excluded(self):
+        return list(gaps(self.kept(), 0, self.duration))
+
+    def at(self, t):
+        return next((s for s in self.sections if s.start <= t < s.end), None)
+
+    def colors_at(self, t):
+        section = self.at(t)
+        return self.adjustments | (section.colors if section else {})
+
+    def add(self, a, b):
+        new = [Section(x, y) for x, y in gaps(self.kept(), max(0, a), min(b, self.duration))]
+        self.sections.extend(new)
+        if not self.manual:
+            self.sections.sort(key=lambda s: s.start)
+        return self.sections.index(new[0]) if new else None
+
+    def merge(self, indices, source, a, b):
+        # Keep the first affected slot in export order, even after reordering.
+        winner = self.sections[source]
+        merged = winner.piece(
+            min(a, *(self.sections[i].start for i in indices)),
+            max(b, *(self.sections[i].end for i in indices)),
+        )
+        first = min(indices)
+        self.sections = [s for i, s in enumerate(self.sections) if i not in indices]
+        self.sections.insert(first, merged)
+        return first
+
+    def split(self, t, minimum=0.001):
+        s = self.at(t)
+        if not s or min(t - s.start, s.end - t) < minimum - 1e-8:
+            return None
+        i = self.sections.index(s)
+        self.sections[i : i + 1] = [s.piece(s.start, t), s.piece(t, s.end, fork=True)]
+        return i + 1
+
+    def subtract(self, section):
+        self.remove_ranges([section])
+
+    def remove_ranges(self, cuts):
+        keep = []
+        cuts = merge_ranges(cuts, self.duration)
+        for s in self.sections:
+            for i, (a, b) in enumerate(gaps(cuts, s.start, s.end)):
+                keep.append(s.piece(a, b, fork=i > 0) if (a, b) != s.bounds else s)
+        self.sections = keep
+
+    @property
+    def output_duration(self):
+        return sum((s.end - s.start) / s.speed for s in self.sections)
 
     def to_dict(self):
         return {
-            'start': self.start,
-            'end': self.end,
-            'cuts': self.cuts,
+            'version': 2,
+            'duration': self.duration,
+            'sections': [asdict(s) for s in self.sections],
+            'manual': self.manual,
             'adjustments': self.adjustments,
-            'overrides': [[a, b, values] for (a, b), values in self.overrides.items()],
+            'portrait': self.portrait,
+            'crop': self.crop,
         }
 
     @classmethod
     def from_dict(cls, duration, saved):
-        start = max(0, min(float(saved.get('start', 0)), duration))
-        end = max(start, min(float(saved.get('end', duration)), duration))
-        edit = cls(duration, start, end, merge_ranges(saved.get('cuts', []), duration))
+        edit = cls(duration)
         edit.adjustments.update(read_colors(saved.get('adjustments')))
-        sections = set(edit.kept())
-        for a, b, values in saved.get('overrides', []):
-            if (a, b) in sections and (colors := read_colors(values)):
-                edit.overrides[a, b] = colors
+        if 'sections' not in saved:
+            active = cls(duration, saved.get('start', 0), saved.get('end'), saved.get('cuts', []))
+            edit.sections = active.sections
+            for a, b, colors in saved.get('overrides', []):
+                s = edit.at(a)
+                if s and s.bounds == (a, b):
+                    s.colors = read_colors(colors)
+            return edit
+
+        def frame(v):
+            x, y, size = map(float, v)
+            if not (0 <= x <= 1 and 0 <= y <= 1 and 0.1 <= size <= 1):
+                raise ValueError('Invalid crop')
+            return x, y, size
+
+        edit.manual = bool(saved.get('manual'))
+        edit.portrait = bool(saved.get('portrait'))
+        edit.crop = frame(saved.get('crop', edit.crop))
+        edit.sections = []
+        for data in saved['sections']:
+            s = Section(**data)
+            if not (
+                0 <= s.start < s.end <= duration + 0.001
+                and 0.125 <= s.speed <= 8
+                and s.sound in ('preserve', 'pitch', 'mute')
+                and isinstance(s.name, str)
+            ):
+                raise ValueError('Invalid section')
+            s.colors = read_colors(s.colors)
+            if s.crop:
+                s.crop = frame(s.crop)
+            s.keys = sorted((float(t), *frame(v)) for t, *v in s.keys)
+            if any(not s.start - 0.001 <= t <= s.end + 0.001 for t, *_ in s.keys):
+                raise ValueError('Invalid key')
+            edit.sections.append(s)
+        ordered = sorted(edit.kept())
+        if any(b > c for (_, b), (c, _) in itertools.pairwise(ordered)):
+            raise ValueError('Sections overlap')
         return edit
-
-    def excluded(self):
-        return Edit(self.duration, cuts=self.kept()).kept()
-
-    def subtract(self, section):
-        self.replace_kept(Edit(self.duration, cuts=[*self.excluded(), section]).kept())
-
-    @property
-    def output_duration(self):
-        return sum(b - a for a, b in self.kept())
 
 
 def timecode(seconds, milliseconds=False):

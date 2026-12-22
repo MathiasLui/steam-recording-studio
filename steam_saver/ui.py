@@ -11,6 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QEvent,
     QObject,
     QPoint,
     QRunnable,
@@ -24,16 +25,19 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
+    QApplication,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -49,7 +53,7 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .desktop import open_folder, open_terminal
 from .discovery import discover
-from .edit import CHANNELS, DEFAULTS, Edit, timecode
+from .edit import CHANNELS, DEFAULTS, Edit, Section, timecode
 from .media import (
     ExportSettings,
     MediaError,
@@ -253,6 +257,7 @@ class MainWindow(QMainWindow):
         self.build_ui()
         self.bindings = register(self)
         self.restore_settings()
+        QApplication.instance().installEventFilter(self)
         self.set_busy_controls()
         QTimer.singleShot(50, self.scan)
 
@@ -324,7 +329,11 @@ class MainWindow(QMainWindow):
         self.cuts_list = QListWidget()
         self.cuts_list.setMinimumHeight(94)
         self.cuts_list.itemClicked.connect(self.pick_list)
-        self.cuts_list.itemDoubleClicked.connect(self.play_list)
+        self.cuts_list.itemDoubleClicked.connect(self.double_list)
+        self.cuts_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.cuts_list.customContextMenuRequested.connect(self.list_menu)
+        self.cuts_list.model().rowsMoved.connect(self.reorder_sections)
+        self.cuts_list.setDefaultDropAction(Qt.MoveAction)
         self.cuts_list.currentRowChanged.connect(self.section_actions)
         lib.addWidget(self.cuts_list, 2)
         row = QHBoxLayout()
@@ -405,6 +414,8 @@ class MainWindow(QMainWindow):
         self.timeline.selectionChanged.connect(self.selection_changed)
         self.timeline.sectionSelected.connect(self.pick_section)
         self.timeline.sectionChanged.connect(self.move_section)
+        self.timeline.rename.connect(self.rename_section)
+        self.timeline.menu.connect(self.section_menu)
         self.timeline.markerClicked.connect(self.jump_highlight)
         self.timeline.hint.connect(self.statusBar().showMessage)
         self.timeline.preview.connect(self.request_frame)
@@ -471,11 +482,15 @@ class MainWindow(QMainWindow):
             ('Reset edit', 'Restore the full recording', self.full_recording),
         ]:
             action = button(title, fn)
+            if title == 'Add section':
+                self.add_button = action
+                action.setMinimumWidth(action.fontMetrics().horizontalAdvance('Extend section') + 22)
+                tip = 'Add missing footage · A   /   Hold Shift to extend and merge · Shift+A'
             action.setToolTip(tip)
             actions.addWidget(action)
         content.addLayout(actions)
         bottom = QHBoxLayout()
-        bottom.addWidget(label('Drag green sections to edit', 'subtitle'))
+        bottom.addWidget(button('Split  ·  C', self.split_section))
         bottom.addStretch()
         self.output_summary = label('', 'subtitle')
         bottom.addWidget(self.output_summary)
@@ -1213,27 +1228,147 @@ class MainWindow(QMainWindow):
             if not nested:
                 self.end_change()
 
-    def commit(self, sections, active=None, moved=None):
-        if not self.edit:
-            return
-        with self.changing():
-            self.preview_mode = None
-            self.edit.replace_kept(sections, moved)
-            self.timeline.active = -1
-            if active is not None:
-                for i, (a, b) in enumerate(self.edit.kept()):
-                    if a <= active <= b:
-                        self.timeline.active = i
-                        break
-            self.update_edit()
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.KeyPress, QEvent.KeyRelease) and event.key() == Qt.Key_Shift:
+            self.add_button.setText(
+                'Extend section' if event.type() == QEvent.KeyPress else 'Add section'
+            )
+        elif obj is self and event.type() == QEvent.WindowDeactivate:
+            self.add_button.setText('Add section')
+        return super().eventFilter(obj, event)
+
+    def focus_section(self, index):
+        self.preview_mode = None
+        self.timeline.active = index
+        self.tabs.setCurrentIndex(0)
+        self.update_edit()
+        if index >= 0:
+            self.set_selection(*self.edit.sections[index].bounds)
 
     def trim_selection(self):
         if self.edit:
-            self.commit([self.timeline.selection], self.timeline.selection[0])
+            a, b = self.timeline.selection
+            if b - a < 0.001:
+                return
+            with self.changing():
+                parent = self.edit.at(a)
+                self.edit.sections = [
+                    parent.piece(a, b) if parent and b <= parent.end else Section(a, b)
+                ]
+                self.edit.manual = False
+                self.focus_section(0)
 
-    def add_selection(self):
-        if self.edit:
-            self.commit([*self.edit.kept(), self.timeline.selection], self.timeline.selection[0])
+    def add_selection(self, checked=False, *, extend=None):
+        if not self.edit:
+            return
+        a, b = self.timeline.selection
+        if b - a < 0.001:
+            return
+        if extend is None:
+            extend = bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+        if extend:
+            indices = [i for i, c in enumerate(self.edit.sections) if c.start <= b and c.end >= a]
+            if indices:
+                self.merge_sections(indices, a, b)
+                return
+        with self.changing():
+            index = self.edit.add(a, b)
+            if index is not None:
+                self.focus_section(index)
+            else:
+                self.statusBar().showMessage(
+                    'Already kept. Use C to split or Keep only to start a clip.', 4000
+                )
+
+    def merge_sections(self, indices, a, b):
+        sections = self.edit.sections
+        source = indices[0]
+        if any(sections[i].settings() != sections[source].settings() for i in indices):
+            choices = [self.section_title(i) for i in indices]
+            value, ok = QInputDialog.getItem(
+                self,
+                'Merge sections',
+                'Which section’s settings should the merged section use?',
+                choices,
+                0,
+                False,
+            )
+            if not ok:
+                return
+            source = indices[choices.index(value)]
+        with self.changing():
+            self.focus_section(self.edit.merge(indices, source, a, b))
+
+    def split_section(self):
+        if not self.edit or self.timeline.drag:
+            return
+        with self.changing():
+            index = self.edit.split(self.cursor_time(), self.timeline.frame)
+            if index is None:
+                self.statusBar().showMessage(
+                    'Place the playhead inside a kept section to split it.', 4000
+                )
+            else:
+                self.focus_section(index)
+
+    def section_title(self, i):
+        clip = self.edit.sections[i]
+        return f'{i + 1:02}  {clip.name or "Section"}'
+
+    def rename_section(self, index=None):
+        if not self.edit:
+            return
+        if index is None:
+            index = self.timeline.active
+        if not 0 <= index < len(self.edit.sections):
+            return
+        clip = self.edit.sections[index]
+        name, ok = QInputDialog.getText(self, 'Rename section', 'Section name', text=clip.name)
+        if ok:
+            with self.changing():
+                clip.name = name.strip()[:120]
+                self.focus_section(index)
+
+    def double_list(self, item):
+        if self.tabs.currentIndex():
+            self.play_list()
+        else:
+            self.rename_section(self.cuts_list.row(item))
+
+    def list_menu(self, point):
+        row = self.cuts_list.indexAt(point).row()
+        if row >= 0 and not self.tabs.currentIndex():
+            self.section_menu(row, self.cuts_list.viewport().mapToGlobal(point))
+
+    def section_menu(self, index, position):
+        self.pick_section(index)
+        clip = self.edit.sections[index]
+        menu = QMenu(self)
+        rename = menu.addAction('Rename…    F2')
+        merges = {}
+        for i, other in enumerate(self.edit.sections):
+            if other.start == clip.end or other.end == clip.start:
+                merges[menu.addAction('Merge with ' + self.section_title(i))] = i
+        chosen = menu.exec(position)
+        menu.deleteLater()
+        if chosen == rename:
+            self.rename_section(index)
+        elif chosen in merges:
+            self.merge_sections([index, merges[chosen]], *clip.bounds)
+
+    def reorder_sections(self, parent, first, last, dest, row):
+        if not self.edit or self.tabs.currentIndex():
+            return
+        with self.changing():
+            index = row - int(row > first)
+            sections = self.edit.sections
+            sections.insert(index, sections.pop(first))
+            self.edit.manual = True
+            self.timeline.active = index
+            self.set_selection(*sections[index].bounds)
+            self.preview_mode = None
+        # The item model must finish the drop before its items are rebuilt.
+        QTimer.singleShot(0, self.update_edit)
 
     def cut_selection(self):
         if self.edit:
@@ -1287,9 +1422,11 @@ class MainWindow(QMainWindow):
             self.timeline.update()
 
     def move_section(self, index, a, b):
-        sections = self.edit.kept()
-        sections[index] = a, b
-        self.commit(sections, a, moved=(index, (a, b)))
+        with self.changing():
+            clip = self.edit.sections[index]
+            moving = abs((clip.end - clip.start) - (b - a)) < 1e-8
+            self.edit.sections[index] = clip.piece(a, b, move=moving)
+            self.focus_section(index)
 
     def populate_sections(self):
         self.cuts_list.clear()
@@ -1297,13 +1434,18 @@ class MainWindow(QMainWindow):
             return
         excluded = self.tabs.currentIndex()
         sections = self.edit.excluded() if excluded else self.edit.kept()
-        for a, b in sections:
+        self.cuts_list.setDragDropMode(QListWidget.NoDragDrop if excluded else QListWidget.InternalMove)
+        for i, (a, b) in enumerate(sections):
             item = QListWidgetItem(
                 f'{timecode(a)}  →  {timecode(b)}'
                 if b - a >= 1
                 else f'{timecode(a, True)}  ·  {(b - a) * 1000:.0f} ms'
             )
-            if not excluded and (a, b) in self.edit.overrides:
+            if not excluded:
+                clip = self.edit.sections[i]
+                speed = f'  ·  {clip.speed:g}×' if clip.speed != 1 else ''
+                item.setText(self.section_title(i) + '\n' + item.text() + speed)
+            if not excluded and self.edit.sections[i].colors:
                 item.setIcon(icon('settings', '#61dce7'))
             item.setData(Qt.UserRole, (a, b))
             item.setToolTip(f'{timecode(a, True)} — {timecode(b, True)}')
@@ -1352,6 +1494,8 @@ class MainWindow(QMainWindow):
             return
         kept = self.edit.kept()
         self.timeline.sections = kept
+        self.timeline.names = [self.section_title(i) for i in range(len(kept))]
+        self.overview.update()
         self.timeline.update()
         self.tabs.setTabText(0, f'Kept  {len(kept)}')
         self.tabs.setTabText(1, f'Excluded  {len(self.edit.excluded())}')
@@ -1382,7 +1526,7 @@ class MainWindow(QMainWindow):
         if not self.edit or row < 0:
             return
         a, b = self.edit.excluded()[row]
-        kept = self.edit.kept()
+        kept = sorted(self.edit.kept())
         ranges = []
         before = [(x, y) for x, y in kept if y <= a + 0.001]
         after = [(x, y) for x, y in kept if x >= b - 0.001]
@@ -1401,7 +1545,7 @@ class MainWindow(QMainWindow):
         self.scope.clear()
         self.scope.addItem('Entire recording')
         for index, (a, b) in enumerate(self.edit.kept(), 1):
-            self.scope.addItem(f'Section {index}   ·   {timecode(a)}', (a, b))
+            self.scope.addItem(self.section_title(index - 1), (a, b))
         self.scope.setCurrentIndex(self.timeline.active + 1 if local else 0)
         self.scope.blockSignals(False)
         self.refresh_adjustments()
@@ -1415,7 +1559,7 @@ class MainWindow(QMainWindow):
 
     def refresh_adjustments(self):
         section = self.scope.currentData()
-        local = self.edit.overrides.get(section, {}) if self.edit else {}
+        local = self.edit.sections[self.scope.currentIndex() - 1].colors if self.edit and section else {}
         values = (self.edit.adjustments if self.edit else DEFAULTS) | local
         for key, w in self.adjustments.items():
             w.blockSignals(True)
@@ -1428,7 +1572,12 @@ class MainWindow(QMainWindow):
         self.scope_note.setVisible(bool(section))
         self.adjust_button.setText(
             'Image adjustments'
-            + ('  •' if self.edit and (self.edit.adjustments != DEFAULTS or self.edit.overrides) else '')
+            + (
+                '  •'
+                if self.edit
+                and (self.edit.adjustments != DEFAULTS or any(s.colors for s in self.edit.sections))
+                else ''
+            )
         )
         self.show_colors(self.cursor_time() if self.playlist else 0)
 
@@ -1445,7 +1594,7 @@ class MainWindow(QMainWindow):
         with self.changing():
             section = self.scope.currentData()
             if section:
-                local = self.edit.overrides.setdefault(section, {})
+                local = self.edit.sections[self.scope.currentIndex() - 1].colors
                 local[key] = value
             else:
                 self.edit.adjustments[key] = value
@@ -1460,7 +1609,7 @@ class MainWindow(QMainWindow):
         with self.changing():
             section = self.scope.currentData()
             if section:
-                self.edit.overrides.pop(section, None)
+                self.edit.sections[self.scope.currentIndex() - 1].colors.clear()
             else:
                 self.edit.adjustments = DEFAULTS.copy()
             self.refresh_adjustments()
@@ -1471,7 +1620,10 @@ class MainWindow(QMainWindow):
     def export_settings(self):
         overrides = []
         if self.edit:
-            for a, b in self.edit.overrides:
+            for clip in self.edit.sections:
+                if not clip.colors:
+                    continue
+                a, b = clip.bounds
                 colors = self.edit.colors_at(a)
                 overrides.append((a, b, *(colors[k] for k in CHANNELS)))
         values = self.edit.adjustments if self.edit else DEFAULTS

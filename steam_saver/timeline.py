@@ -19,6 +19,8 @@ HEIGHT = 32
 
 
 class Timeline(QWidget):
+    rename = Signal(int)
+    menu = Signal(int, object)
     seek = Signal(float)
     markerClicked = Signal(float)
     hint = Signal(str)
@@ -38,6 +40,7 @@ class Timeline(QWidget):
         self.duration = 1.0
         self.selection = (0, 1)
         self.sections = []
+        self.names = []
         self.active = -1
         self.markers = []
         self.position = 0
@@ -119,9 +122,15 @@ class Timeline(QWidget):
             rect = QRectF(x, OUTPUT, size, HEIGHT)
             p.fillRect(rect, QColor('#267963' if i == self.active else '#1c574e'))
             p.fillRect(QRectF(x, OUTPUT, size, 2), QColor(GREEN))
-            if size > 75:
+            p.fillRect(QRectF(x, OUTPUT, 1, HEIGHT), QColor('#0d141e'))
+            if size > 40:
                 p.setPen(QColor('#cef6e7'))
-                p.drawText(rect.adjusted(9, 0, 0, 0), Qt.AlignVCenter, f'KEEP  {i + 1:02}')
+                title = self.names[i] if i < len(self.names) else f'{i + 1:02}'
+                p.drawText(
+                    rect.adjusted(8, 0, -3, 0),
+                    Qt.AlignVCenter,
+                    p.fontMetrics().elidedText(title, Qt.ElideRight, int(size) - 12),
+                )
         a, b = self.selection
         x, size = self.x(a), self.x(b) - self.x(a)
         p.fillRect(QRectF(x, DRAFT, size, HEIGHT), QColor('#1d4e5e'))
@@ -192,6 +201,14 @@ class Timeline(QWidget):
             return 'move', idx
         return 'seek', -1
 
+    def mouseDoubleClickEvent(self, event):
+        x, y = event.position().toTuple()
+        _action, i = self.hit(x, y)
+        if event.button() == Qt.LeftButton and i >= 0:
+            self.rename.emit(i)
+        else:
+            self.mousePressEvent(event)
+
     def mousePressEvent(self, event):
         button = event.button()
         if self.drag:
@@ -203,6 +220,10 @@ class Timeline(QWidget):
             self.setCursor(Qt.ClosedHandCursor)
             return
         action, index = self.hit(x, y)
+        if button == Qt.RightButton:
+            if index >= 0:
+                self.menu.emit(index, event.globalPosition().toPoint())
+            return
         if (
             button == Qt.LeftButton
             and event.modifiers() & Qt.ShiftModifier
@@ -211,12 +232,18 @@ class Timeline(QWidget):
             self.editStarted.emit()
             self.drag, self.index = 'select', -1
             self.anchor = self.time(x)
+            self.original = self.selection
+            self.delta = 0
         elif action != 'seek' and button == Qt.LeftButton:
             self.editStarted.emit()
             self.drag, self.index = action, index
             self.delta = 0
             self.original = self.working = self.selection if index < 0 else self.sections[index]
+            self.low, self.high = 0, self.duration
             if index >= 0:
+                a, b = self.original
+                self.low = max((y for x, y in self.sections if y <= a), default=0)
+                self.high = min((x for x, y in self.sections if x >= b), default=self.duration)
                 self.sectionSelected.emit(index)
             self.setCursor(Qt.ClosedHandCursor)
             self.show_preview()
@@ -280,11 +307,11 @@ class Timeline(QWidget):
         a, b = self.original
         minimum = min(self.frame, b - a)
         if self.drag == 'start':
-            a = max(0, min(b - minimum, a + self.delta))
+            a = max(self.low, min(b - minimum, a + self.delta))
         elif self.drag == 'end':
-            b = min(self.duration, max(a + minimum, b + self.delta))
+            b = min(self.high, max(a + minimum, b + self.delta))
         elif self.drag == 'move':
-            delta = max(-a, min(self.duration - b, self.delta))
+            delta = max(self.low - a, min(self.high - b, self.delta))
             a, b = a + delta, b + delta
         else:
             a, b = sorted((self.anchor, self.time(x)))

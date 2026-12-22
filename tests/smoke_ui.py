@@ -161,7 +161,7 @@ def exercise(window):
     assert not window.thumb.isVisible()
     window.save_edit()
     saved = json.loads(window.edit_path().read_text())
-    assert saved['adjustments']['Brightness'] == 10 and saved['overrides'] == [[10, 45, {'Gamma': 115}]]
+    assert saved['adjustments']['Brightness'] == 10 and saved['sections'][0]['colors'] == {'Gamma': 115}
     dialog = ShortcutDialog(window.bindings, [], window)
     dialog.show()
     dialog.search.setText('play or pause')
