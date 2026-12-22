@@ -394,31 +394,52 @@ def exercise(window):
     preview.reject()
     timeline.peaks = [8000] * 1000 + [0] * 50 + [8000] * 50 + [0] * 100 + [8000] * 5300
     before = window.edit.kept()
-    review = SilenceDialog(window)
-    review.open()
+    window.review_silence()
+    review = window.findChild(SilenceDialog)
+    yield lambda: review.isActiveWindow()
+    assert review.results.count() == 2
     review.results.setCurrentRow(0)
+    review.results.setFocus()
+    QTest.keyClick(review.results, Qt.Key_Space)
+    assert window.preview_mode == ([(20, 21)], 0)
+    yield lambda: window.player.isPlaying() and 'Detected pause' in review.phase.text()
     review.listen.click()
-    assert window.preview_mode == ([(18.5, 22.5)], 0)
+    assert window.preview_mode == ([(18.5, 22)], 0)
     yield lambda: window.player.isPlaying() and not review.preview.pixmap().isNull()
     review.stop_button.click()
     assert not window.player.isPlaying() and not window.preview_mode
     review.join.click()
-    assert window.preview_mode == ([(18.5, 20), (21, 22.5)], 0)
+    assert window.preview_mode == ([(18.5, 20), (21, 22)], 0)
     yield lambda: window.preview_mode and window.preview_mode[1] == 1
     yield lambda: not window.preview_mode and not window.player.isPlaying()
-    assert window.cursor_time() == 22.5
+    assert window.cursor_time() == 22
+    review.selected.click()
+    yield lambda: not review.checking
+    assert window.edit.kept() == [(10, 20), (21, 45)] and review.isVisible()
+    assert review.results.count() == 1
+    review.minimum.setFocus()
+    QTest.keyClick(review.minimum, Qt.Key_Z, Qt.ControlModifier)
+    assert (
+        window.edit.kept() == before and review.results.count() == 2 and review.strip.pause.start == 20
+    )
+    QTest.keyClick(review.results, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+    assert review.results.count() == 1
+    review.undo.click()
+    assert review.results.count() == 2
+    review.all.click()
+    yield lambda: not review.checking
+    assert window.edit.kept() == [(10, 20), (21, 22), (24, 45)]
+    assert not review.results.count() and not review.only.isEnabled()
+    QTest.keyClick(review, Qt.Key_Z, Qt.ControlModifier)
+    assert review.results.count() == 2 and window.edit.kept() == before
+    QTest.keyClick(review, Qt.Key_Y, Qt.ControlModifier)
+    assert not review.results.count()
+    review.undo.click()
     review.results.setCurrentRow(1)
     review.listen.click()
     review.reject()
     assert not window.preview_mode and not window.player.isPlaying()
-    assert window.edit.kept() == before
-    review.deleteLater()
-    QTimer.singleShot(30, lambda: QApplication.activeModalWidget().all.click())
-    window.review_silence()
-    yield lambda: window.silence_button.isEnabled()
-    assert window.edit.kept() == [(10, 20), (21, 22), (24, 45)]
-    window.undo()
-    assert window.edit.kept() == before
+    assert window.edit.kept() == before and not window.reviewing_silence
     window.jump_highlight(30)
     yield lambda: abs(window.source_position() - 30) < 0.06
     window.activateWindow()

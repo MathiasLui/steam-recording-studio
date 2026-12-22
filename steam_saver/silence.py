@@ -1,5 +1,7 @@
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap, QShortcut
+from copy import deepcopy
+
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -12,21 +14,67 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
+    QWidget,
 )
 
-from .audio import automatic_threshold, silence
+from .audio import automatic_threshold, columns, review_pauses
 from .edit import timecode
+from .session import fingerprint
 from .widgets import tool
+
+
+class PauseStrip(QWidget):
+    """Show the same source interval for all three listening modes."""
+
+    def __init__(self, peaks):
+        super().__init__()
+        self.peaks = peaks
+        self.pause = None
+        self.position = 0
+        self.setFixedHeight(34)
+        self.setToolTip('Gold is the proposed removal. The white line follows playback.')
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#0c151f'))
+        pause = self.pause
+        if not pause or not self.width():
+            p.end()
+            return
+        span = pause.right - pause.left
+
+        def x(t):
+            return round((t - pause.left) / span * self.width())
+
+        a, b = x(pause.start), x(pause.end)
+        p.fillRect(a, 0, b - a, self.height(), QColor('#513f24'))
+        mid = self.height() // 2
+        for i, v in enumerate(columns(self.peaks, pause.left, span, self.width())):
+            if i in (0, a, b):
+                p.setPen(QColor('#ffce72' if a <= i < b else '#74d5da'))
+            h = max(1, round(1.35 * v))
+            p.drawLine(i, mid - h, i, mid + h)
+        p.fillRect(max(0, min(self.width() - 2, x(self.position))), 0, 2, self.height(), Qt.white)
+        p.end()
 
 
 class SilenceDialog(QDialog):
     def __init__(self, w):
         super().__init__(w)
         self.setWindowTitle('Review silence')
-        self.resize(510, min(690, self.screen().availableGeometry().height() - 70))
-        self.cuts = []
+        self.resize(560, min(760, self.screen().availableGeometry().height() - 60))
+        self.checking = False
+        self.play_mode = None
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f'{w.audio_tracks.currentText()}   ·   Only kept footage is shown'))
+        header = QHBoxLayout()
+        header.addWidget(
+            QLabel(f'{w.audio_tracks.currentText()}   ·   Kept footage   ·   Source speed'), 1
+        )
+        self.undo = tool('undo', 'Undo  ·  Ctrl+Z', lambda: self.history(False))
+        self.redo = tool('redo', 'Redo  ·  Ctrl+Shift+Z or Ctrl+Y', lambda: self.history(True))
+        header.addWidget(self.undo)
+        header.addWidget(self.redo)
+        layout.addLayout(header)
         form = self.form = QFormLayout()
         self.mode = QComboBox()
         for title, offset in [
@@ -64,27 +112,35 @@ class SilenceDialog(QDialog):
         self.results = QListWidget()
         self.results.setSelectionMode(QListWidget.ExtendedSelection)
         self.results.currentItemChanged.connect(self.jump)
-        self.results.itemDoubleClicked.connect(lambda: self.play(False))
+        self.results.itemDoubleClicked.connect(lambda: self.play('only'))
         layout.addWidget(self.results, 1)
-        layout.addWidget(
-            QLabel('Ctrl or Shift selects multiple stretches. Preview plays the current row.')
+        self.results.setToolTip(
+            'Ctrl or Shift selects multiple stretches. Double-click to hear just the pause.'
         )
         self.preview = QLabel('Select a stretch to preview')
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedHeight(148)
+        self.preview.setFixedHeight(122)
         self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.preview.setStyleSheet('background: #090c10')
         layout.addWidget(self.preview)
+        self.strip = PauseStrip(w.timeline.peaks)
+        layout.addWidget(self.strip)
+        self.phase = QLabel()
+        self.phase.setObjectName('subtitle')
+        self.phase.setWordWrap(True)
+        layout.addWidget(self.phase)
+        self.only = QPushButton('Play pause only')
+        self.only.setToolTip('Play only the gold interval  ·  Space')
+        self.only.clicked.connect(lambda: self.play('only'))
         row = QHBoxLayout()
         self.listen = QPushButton('Play with context')
         self.join = QPushButton('Preview cut')
         self.stop_button = QPushButton('Stop')
-        self.listen.setToolTip('Play the pause with up to 1.5 seconds on each side  ·  Space')
-        self.join.setToolTip('Skip this pause to hear the join without changing your edit')
-        self.listen.clicked.connect(lambda: self.play(False))
-        self.join.clicked.connect(lambda: self.play(True))
+        self.listen.setToolTip('Play the pause with up to 1.5 seconds on each side')
+        self.listen.clicked.connect(lambda: self.play('context'))
+        self.join.clicked.connect(lambda: self.play('cut'))
         self.stop_button.clicked.connect(self.stop)
-        for control in (self.listen, self.join, self.stop_button):
+        for control in (self.only, self.listen, self.join, self.stop_button):
             control.setAutoDefault(False)
             control.setEnabled(False)
             row.addWidget(control)
@@ -92,6 +148,7 @@ class SilenceDialog(QDialog):
         QShortcut(Qt.Key_Space, self, activated=self.toggle)
         w.video.videoSink().videoFrameChanged.connect(self.render)
         w.player.playbackStateChanged.connect(self.update_stop)
+        w.player.positionChanged.connect(self.update_phase)
         self.finished.connect(self.stop)
         row = QHBoxLayout()
         self.selected = QPushButton('Remove selected')
@@ -101,9 +158,12 @@ class SilenceDialog(QDialog):
         self.results.itemSelectionChanged.connect(
             lambda: self.selected.setEnabled(bool(self.results.selectedItems()))
         )
-        cancel = QPushButton('Cancel')
-        cancel.clicked.connect(self.reject)
-        for control in (cancel, self.all, self.selected):
+        self.feedback = QLabel('Changes apply immediately. Use Ctrl+Z to undo.')
+        self.feedback.setWordWrap(True)
+        layout.addWidget(self.feedback)
+        done = QPushButton('Done')
+        done.clicked.connect(self.accept)
+        for control in (self.selected, self.all, done):
             control.setAutoDefault(False)
             row.addWidget(control)
         layout.addLayout(row)
@@ -113,8 +173,23 @@ class SilenceDialog(QDialog):
             spin.valueChanged.connect(self.schedule)
         self.mode.currentIndexChanged.connect(self.choose)
         self.choose()
-        self.debounce.stop()
         self.refresh()
+        # Spin boxes and their embedded line edits normally consume Ctrl+Z.
+        for widget in [self, *self.findChildren(QWidget)]:
+            widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress):
+            ctrl, shift = Qt.ControlModifier, Qt.ShiftModifier
+            mods, key = event.modifiers(), event.key()
+            if (mods == ctrl and key in (Qt.Key_Z, Qt.Key_Y)) or (
+                mods == ctrl | shift and key == Qt.Key_Z
+            ):
+                event.accept()
+                if event.type() == QEvent.KeyPress and not event.isAutoRepeat():
+                    self.history(key == Qt.Key_Y or mods == ctrl | shift)
+                return True
+        return super().eventFilter(obj, event)
 
     def choose(self):
         value = self.mode.currentData()
@@ -122,7 +197,7 @@ class SilenceDialog(QDialog):
         if value is not None:
             self.threshold.setValue(self.auto + value)
             self.guide.setText(
-                'Adjusted to the volume of your kept clips. Choose “Only clear pauses” to protect soft sounds.'
+                f'Quiet audio below {self.threshold.value():g} dB. Soft speech can qualify. Choose “Only clear pauses” to be more selective.'
             )
         else:
             self.guide.setText(
@@ -131,52 +206,51 @@ class SilenceDialog(QDialog):
         self.schedule()
 
     def schedule(self):
+        self.stop()
         self.all.setEnabled(False)
         self.results.clear()
         self.debounce.start()
 
-    def refresh(self):
+    def refresh(self, near=None, previous=None):
+        self.debounce.stop()
         w = self.parent()
         self.results.clear()
-        total = 0
-        kept = sorted(w.edit.kept())
-        index = 0
-        for a, b in silence(
-            w.timeline.peaks, self.threshold.value(), self.minimum.value(), w.edit.duration
-        ):
-            while index < len(kept) and kept[index][1] <= a:
-                index += 1
-            j = index
-            while j < len(kept) and kept[j][0] < b:
-                start, end = max(a, kept[j][0]), min(b, kept[j][1])
-                total += end - start
-                item = QListWidgetItem(
-                    f'{timecode(start, True)}   →   {timecode(end, True)}     {end - start:.2f} s'
-                )
-                item.setData(Qt.UserRole, (start, end))
-                item.setData(Qt.UserRole + 1, kept[j])
-                self.results.addItem(item)
-                j += 1
-        self.summary.setText(f'{self.results.count()} stretches   ·   {total:.2f} s of source audio')
+        pauses = list(
+            review_pauses(
+                w.timeline.peaks,
+                self.threshold.value(),
+                self.minimum.value(),
+                w.edit.duration,
+                w.edit.kept(),
+            )
+        )
+        for pause in pauses:
+            start, end = pause.start, pause.end
+            item = QListWidgetItem(
+                f'{timecode(start, True)}   →   {timecode(end, True)}     {end - start:.2f} s'
+            )
+            item.setData(Qt.UserRole, pause)
+            self.results.addItem(item)
+        total = sum(p.end - p.start for p in pauses)
+        self.summary.setText(f'{len(pauses)} pauses   ·   {total:.2f} s of source audio')
         self.selected.setEnabled(False)
-        self.all.setEnabled(bool(self.results.count()))
+        self.all.setEnabled(bool(pauses))
+        self.undo.setEnabled(bool(w.history))
+        self.redo.setEnabled(bool(w.future))
+        if previous is not None:
+            near = next((p.start for p in pauses if (p.start, p.end) not in previous), near)
+        if pauses and near is not None:
+            self.results.setCurrentRow(
+                next((i for i, p in enumerate(pauses) if p.end > near), len(pauses) - 1)
+            )
+        elif not self.results.currentItem():
+            self.jump(None)
 
     def step(self, delta):
         n = self.results.count()
         if n:
             i = self.results.currentRow()
             self.results.setCurrentRow(((0 if i < 0 and delta < 0 else i) + delta) % n)
-
-    def ranges(self, skip):
-        item = self.results.currentItem()
-        if not item:
-            return []
-        a, b = item.data(Qt.UserRole)
-        start, end = item.data(Qt.UserRole + 1)
-        left, right = max(start, a - 1.5), min(end, b + 1.5)
-        if skip:
-            return [(x, y) for x, y in [(left, a), (b, right)] if y - x >= 0.05]
-        return [(left, right)]
 
     def render(self, frame):
         if self.results.currentItem() and frame.isValid():
@@ -186,7 +260,33 @@ class SilenceDialog(QDialog):
             self.preview.setPixmap(QPixmap.fromImage(image))
 
     def update_stop(self):
-        self.stop_button.setEnabled(bool(self.parent().preview_mode))
+        active = bool(self.parent().preview_mode)
+        self.stop_button.setEnabled(active)
+        if not active:
+            self.play_mode = None
+        self.update_phase()
+
+    def update_phase(self):
+        p = self.strip.pause
+        if not p:
+            self.phase.setText('Select a pause to review. Ctrl or Shift selects multiple rows.')
+            return
+        t = self.parent().cursor_time()
+        self.strip.position = t
+        self.strip.update()
+        if self.play_mode == 'cut':
+            label = 'Preview cut · before' if t < p.start else 'Preview cut · after'
+        elif not self.play_mode:
+            label = 'Gold marks the pause'
+        elif t < p.start:
+            label = 'Before pause'
+        elif t < p.end:
+            label = 'Detected pause'
+        else:
+            label = 'After pause'
+        self.phase.setText(
+            f'{label}   ·   {p.end - p.start:.2f} s to remove   ·   Playhead {timecode(t, True)}'
+        )
 
     def stop(self):
         w = self.parent()
@@ -198,28 +298,98 @@ class SilenceDialog(QDialog):
         if self.parent().preview_mode:
             self.stop()
         else:
-            self.play(False)
+            self.play('only')
 
-    def play(self, skip):
-        self.parent().preview_ranges(self.ranges(skip))
+    def play(self, mode):
+        if not self.strip.pause or self.checking:
+            return
+        ranges = self.strip.pause.preview(mode)
+        if not ranges:
+            return
+        self.stop()
+        self.play_mode = mode
+        self.parent().preview_ranges(ranges)
         self.update_stop()
 
     def jump(self, item):
         self.stop()
+        self.strip.pause = pause = item.data(Qt.UserRole) if item else None
+        self.only.setEnabled(bool(item))
         self.listen.setEnabled(bool(item))
-        self.join.setEnabled(bool(self.ranges(True)))
-        if item:
+        self.join.setEnabled(bool(pause and pause.preview('cut')))
+        if pause:
+            if not self.join.isEnabled():
+                self.join.setToolTip('There is no surrounding audio to play here.')
+            elif pause.left == pause.start:
+                self.join.setToolTip('Only the audio after this pause will remain.')
+            elif pause.right == pause.end:
+                self.join.setToolTip('Only the audio before this pause will remain.')
+            else:
+                self.join.setToolTip('Skip this pause to hear the join without changing your edit')
             w = self.parent()
-            w.jump_highlight(item.data(Qt.UserRole)[0])
+            w.jump_highlight(pause.start)
             self.render(w.video.videoSink().videoFrame())
         else:
-            self.preview.setText('Select a stretch to preview')
+            self.preview.setText(
+                'Select a stretch to preview' if self.results.count() else 'No pauses to review'
+            )
+        self.strip.update()
+        self.update_phase()
+
+    def history(self, redo):
+        w = self.parent()
+        if self.checking or not (w.future if redo else w.history):
+            return
+        self.stop()
+        near = self.strip.pause.start if self.strip.pause else w.cursor_time()
+        previous = set()
+        for i in range(self.results.count()):
+            p = self.results.item(i).data(Qt.UserRole)
+            previous.add((p.start, p.end))
+        if redo:
+            w.redo()
+        else:
+            w.undo()
+        self.refresh(near, previous)
+        self.feedback.setText('Redid the last edit.' if redo else 'Undid the last edit.')
 
     def apply(self, all_items):
+        if self.checking:
+            return
         items = (
             [self.results.item(i) for i in range(self.results.count())]
             if all_items
             else self.results.selectedItems()
         )
-        self.cuts = [i.data(Qt.UserRole) for i in items]
-        self.accept()
+        pauses = [i.data(Qt.UserRole) for i in items]
+        cuts = sorted((p.start, p.end) for p in pauses)
+        if not cuts:
+            return
+        self.stop()
+        w = self.parent()
+        playlist = w.playlist
+        snapshot = deepcopy(w.edit)
+        self.checking = True
+        self.feedback.setText('Checking the source recording…')
+        self.setEnabled(False)
+
+        def verified(stamp):
+            self.checking = False
+            self.setEnabled(True)
+            if playlist is not w.playlist or stamp != w.stamp or snapshot != w.edit:
+                self.feedback.setText(
+                    'Footage or edits changed. Close this window and refresh the library.'
+                )
+                return
+            with w.changing():
+                w.edit.remove_ranges(cuts)
+                w.focus_section(-1)
+            self.refresh(cuts[0][0])
+            total = sum(b - a for a, b in cuts)
+            self.feedback.setText(f'Removed {total:.2f} s. Press Ctrl+Z to restore.')
+
+        w.start_job(lambda _: fingerprint(playlist.recording), verified, lambda _: verified(None))
+
+    def done(self, result):
+        if not self.checking:
+            super().done(result)

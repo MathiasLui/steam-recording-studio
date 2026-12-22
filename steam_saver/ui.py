@@ -1120,39 +1120,20 @@ class MainWindow(QMainWindow):
         self.start_job(lambda _: analyze(playlist, cancel), done, lambda _: done(None))
 
     def review_silence(self):
-        playlist = self.playlist
-        if not playlist or not self.timeline.peaks:
+        if not self.playlist or not self.timeline.peaks or self.reviewing_silence:
             return
-        self.player.pause()
-        self.preview_mode = None
         self.jump_highlight(self.cursor_time())
         dialog = SilenceDialog(self)
         self.reviewing_silence = True
         self.sync_rate()
-        try:
-            accepted = dialog.exec()
-        finally:
+
+        def finished():
             self.reviewing_silence = False
             self.sync_rate()
-        cuts = dialog.cuts
-        dialog.deleteLater()
-        if not accepted or not cuts:
-            return
-        self.silence_button.setEnabled(False)
-        snapshot = deepcopy(self.edit)
+            dialog.deleteLater()
 
-        def verified(stamp):
-            if self.playlist is not playlist:
-                return
-            self.silence_button.setEnabled(True)
-            if stamp != self.stamp or snapshot != self.edit:
-                self.show_error('Footage or edits changed. Refresh and review silence again.')
-                return
-            with self.changing():
-                self.edit.remove_ranges(cuts)
-                self.focus_section(-1)
-
-        self.start_job(lambda _: fingerprint(playlist.recording), verified, lambda _: verified(None))
+        dialog.finished.connect(finished)
+        dialog.open()
 
     def change_audio(self):
         if not self.recording or not self.playlist or self.runner:
