@@ -301,21 +301,29 @@ class SeekRail(QWidget):
         return self.width() - 34 - self.fontMetrics().horizontalAdvance('00:00:00 / 00:00:00')
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self.timeline and self.timeline.isEnabled():
-            self.dragging = True
-            self.last = e.position().x()
+        if (
+            e.button() != Qt.LeftButton
+            or not self.timeline
+            or not self.timeline.isEnabled()
+            or e.position().x() > self.track_width() + 24
+        ):
+            return
+        self.dragging = True
+        self.last = e.position().x()
+        if e.modifiers() & Qt.ShiftModifier:
             self.value = self.timeline.position / self.timeline.duration
-            self.mouseMoveEvent(e)
+        else:
+            self.value = self.fraction(self.last)
+        self.mouseMoveEvent(e)
 
     def mouseMoveEvent(self, e):
         x = e.position().x()
-        self.hover = self.fraction(x)
+        self.hover = self.fraction(x) if x <= self.track_width() + 24 else None
         if self.dragging:
-            if e.modifiers() & Qt.ShiftModifier:
-                self.hover = min(
-                    1, max(0, self.value + (x - self.last) / max(1, self.track_width()) / 10)
-                )
-            self.value = self.hover
+            step = 0.1 if e.modifiers() & Qt.ShiftModifier else 1
+            delta = step * (x - self.last) / max(1, self.track_width())
+            self.value = min(1, max(0, self.value + delta))
+            self.hover = self.value
             self.last = x
             self.seek.emit(self.value * self.timeline.duration)
         self.update()
@@ -418,6 +426,8 @@ class Viewer(QWidget):
 
     def set_fullscreen(self, active):
         self.fullscreen = active
+        self.rail.dragging = False
+        self.rail.hover = None
         self.hide_timer.setInterval(2000 if active else 1000)
         self.navigation.setVisible(active)
         self.fullscreen_button.setIcon(icon('exit-fullscreen' if active else 'fullscreen'))
@@ -462,7 +472,9 @@ class Viewer(QWidget):
         super().leaveEvent(e)
 
     def eventFilter(self, obj, e):
-        if e.type() == e.Type.MouseMove and (self.fullscreen or not e.buttons()):
+        if e.type() in (e.Type.MouseMove, e.Type.MouseButtonRelease) and (
+            self.fullscreen or not e.buttons()
+        ):
             self.show_overlay()
         if e.type() == e.Type.Wheel and obj is not self.canvas:
             self.canvas.wheelEvent(e)

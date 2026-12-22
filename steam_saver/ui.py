@@ -296,9 +296,7 @@ class MainWindow(QMainWindow):
             )
         )
         self.player.mediaStatusChanged.connect(self.media_status)
-        self.player.errorOccurred.connect(
-            lambda e, m: self.statusBar().showMessage('Playback error: ' + m)
-        )
+        self.player.errorOccurred.connect(self.decoder_error)
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
         self.save_timer.setInterval(450)
@@ -1169,6 +1167,17 @@ class MainWindow(QMainWindow):
         self.make_playlist(position)
         self.settings_changed()
 
+    def decoder_error(self, error, message):
+        self.statusBar().showMessage('Playback error: ' + message)
+        # A decoder error may stop the clock, so the stall check alone cannot see it.
+        if (
+            self.current_window
+            and not self.switching
+            and not self.loading_source
+            and self.failed_position is None
+        ):
+            self.playback_failed(self.cursor_time(), message)
+
     def check_playback(self):
         if not self.playlist or not self.current_window or self.desired_window:
             return
@@ -1474,7 +1483,11 @@ class MainWindow(QMainWindow):
             self.crop_panel.sync(t)
         self.sync_rate(t)
         self.clock.setText(f'{timecode(t, True)} / {timecode(self.recording.duration)}')
-        if self.timeline.drag != 'seek' and not self.seek_timer.isActive():
+        if (
+            self.timeline.drag != 'seek'
+            and not self.video.rail.dragging
+            and not self.seek_timer.isActive()
+        ):
             self.timeline.position = t
             self.video.rail.update()
             self.timeline.update()

@@ -61,6 +61,7 @@ def register(window):
             ('Fine scrub or move', ('Hold Shift while dragging',), None),
             ('Change fine drag speed', ('Shift+Wheel during drag',), None),
             ('Fine trim at either grip', ('Shift+Drag grip',), None),
+            ('Zoom to a section in the list', ('Middle click',), None),
             ('Zoom timeline or picture', ('Wheel',), None),
             ('Pan timeline or zoomed video', ('Middle drag',), None),
             ('Zoom with the overview', ('Drag ends',), None),
