@@ -5,8 +5,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
 
+from steam_saver.destinations import Destinations, secret
 from steam_saver.share import ShareDialog
 from steam_saver.webhook import request
 
@@ -59,6 +60,73 @@ class ShareTests(unittest.TestCase):
         self.file.write_bytes(b'changed')
         with self.assertRaises(ValueError):
             request(URL, self.file, self.identity)
+
+    @patch('steam_saver.destinations.secret')
+    def test_saved_destinations_and_session_paste(self, backend):
+        app = QApplication.instance() or QApplication(['test', '-platform', 'offscreen'])
+        vault = {}
+
+        def fake(action, uid, value=None):
+            if action == 'store':
+                vault[uid] = value
+            elif action == 'lookup':
+                return vault[uid]
+            else:
+                del vault[uid]
+
+        backend.side_effect = fake
+        w = QWidget()
+        w.state_dir = self.file.parent
+        w.start_job = lambda fn, ok, error, progress=None: ok(fn(progress))
+        long_file = self.file.with_name('clip-' + 'W' * 120 + '.mp4')
+        long_file.write_bytes(self.file.read_bytes())
+        d = ShareDialog(w, long_file)
+        d.show()
+        d.toggle.click()
+        app.processEvents()
+        self.assertGreaterEqual(d.file.height(), d.file.heightForWidth(d.file.width()))
+        d.url.setText(URL)
+        with patch.object(QInputDialog, 'getText', return_value=('Highlights', True)):
+            d.save.click()
+        self.assertEqual(d.loaded, URL)
+        self.assertFalse(d.url.isVisible())
+        self.assertEqual(d.dest.currentText(), 'Highlights')
+        with patch.object(QInputDialog, 'getText', return_value=('Friends', True)):
+            d.rename.click()
+        self.assertEqual(d.dest.currentText(), 'Friends')
+        d.provider.setCurrentText('Fluxer')
+        d.url.setText(URL.replace('discord.com', 'chat.example.org'))
+        with patch.object(QInputDialog, 'getText', return_value=('Friends', True)):
+            d.save.click()
+        self.assertEqual(len(vault), 2)
+        d.close()
+        w.saved_ids.clear()
+        d = ShareDialog(w, self.file)
+        self.assertEqual(d.dest.count(), 2)
+        d.dest.setCurrentIndex(1)
+        d.select()
+        self.assertEqual(d.loaded, URL)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            d.remove()
+        self.assertEqual(len(vault), 1)
+        d.url.setText(URL)
+        d.close()
+        data = Destinations(w.state_dir)
+        self.assertEqual(len(data.items), 1)
+        self.assertNotIn('webhooks/', data.path.read_text())
+        self.assertNotIn('example', data.path.read_text())
+        w.close()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows Credential Manager only')
+    def test_windows_credential_roundtrip(self):
+        from uuid import uuid4
+
+        uid = uuid4().hex
+        secret('store', uid, URL)
+        try:
+            self.assertEqual(secret('lookup', uid), URL)
+        finally:
+            secret('clear', uid)
 
     @patch('steam_saver.share.request', return_value='Test channel')
     def test_confirm_each_send(self, post):

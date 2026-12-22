@@ -20,4 +20,5 @@ Thumbs.db
 *.mpd
 *.log
 settings.json
+destinations.json
 edit-*.json
