@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "steam-recording-studio"
+dynamic = ["version"]
+description = "A local desktop player and non-destructive editor for Steam game recordings"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["PySide6>=6.8,<7"]
+
+[project.scripts]
+steam-recording-studio = "steam_saver.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["steam_saver*"]
+
+[tool.setuptools.package-data]
+steam_saver = ["assets/*.svg"]
+
+[tool.ruff]
+line-length = 105
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.setuptools.dynamic]
+version = {attr = "steam_saver.__version__"}

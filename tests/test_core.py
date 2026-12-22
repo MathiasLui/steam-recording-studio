@@ -1,0 +1,365 @@
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from datetime import UTC
+from pathlib import Path
+from unittest.mock import patch
+
+from steam_saver.discovery import iso_duration, parse_recording, read_vdf
+from steam_saver.edit import Edit, merge_ranges, timecode
+from steam_saver.media import (
+    ExportSettings,
+    MediaError,
+    Playlist,
+    Runner,
+    export_video,
+    ffprobe,
+    handle_frame,
+    inspect_recording,
+    prepare_playback_window,
+    quality_sample,
+)
+
+
+class EditTests(unittest.TestCase):
+    def test_overlapping_cuts_and_trim_intersection(self):
+        edit = Edit(100, start=10, end=90, cuts=[(0, 15), (30, 50), (45, 60), (95, 100)])
+        self.assertEqual(edit.kept(), [(15, 30), (60, 90)])
+        self.assertEqual(edit.output_duration, 45)
+
+    def test_all_excluded_and_invalid_intervals(self):
+        self.assertEqual(Edit(10, cuts=[(0, 10)]).kept(), [])
+        self.assertEqual(merge_ranges([(-4, 2), (2, 3), (7, 4), (9, 99)], 10), [(0, 3), (9, 10)])
+        self.assertEqual(timecode(3661.125, True), '01:01:01.125')
+
+    def test_section_union_removal_and_gaps(self):
+        edit = Edit(100)
+        edit.replace_kept([(60, 90), (15, 20), (10, 16)])
+        self.assertEqual(edit.kept(), [(10, 20), (60, 90)])
+        self.assertEqual(edit.excluded(), [(0, 10), (20, 60), (90, 100)])
+        edit.subtract((18, 75))
+        self.assertEqual(edit.kept(), [(10, 18), (75, 90)])
+        edit.subtract((0, 100))
+        self.assertEqual(edit.kept(), [])
+        self.assertEqual(edit.excluded(), [(0, 100)])
+        edit.replace_kept([(15, 18)])
+        self.assertEqual(edit.kept(), [(15, 18)])
+
+    def test_override_inheritance_split_move_merge_and_reload(self):
+        edit = Edit(90)
+        edit.adjustments['Gamma'] = 85
+        edit.overrides[0, 90] = {'Brightness': 15}
+        edit.subtract((20, 60))
+        edit.overrides[60, 90]['Brightness'] = 35
+        self.assertEqual(edit.colors_at(10)['Brightness'], 15)
+        self.assertEqual(edit.colors_at(20)['Brightness'], 0)
+        edit.replace_kept([(0, 20), (25, 40)], moved=(1, (25, 40)))
+        self.assertEqual(edit.colors_at(30)['Brightness'], 35)
+        self.assertEqual(edit.colors_at(30)['Gamma'], 85)
+        self.assertEqual(Edit.from_dict(90, json.loads(json.dumps(edit.to_dict()))), edit)
+        edit.replace_kept([(0, 20), (15, 30)], moved=(1, (15, 30)))
+        self.assertEqual(edit.kept(), [(0, 30)])
+        self.assertEqual(edit.overrides, {(0, 30): {'Brightness': 35}})
+        edit.subtract((0, 90))
+        self.assertFalse(edit.overrides)
+
+    def test_old_edit_and_budget(self):
+        edit = Edit.from_dict(
+            30, {'start': 2, 'end': 25, 'cuts': [[6, 10]], 'adjustments': {'Gamma': 130}}
+        )
+        self.assertEqual(edit.kept(), [(2, 6), (10, 25)])
+        self.assertEqual(edit.colors_at(12)['Gamma'], 130)
+        settings = ExportSettings(limit_mb=20)
+        normal = settings.budget(60, True, 2)
+        silent = settings.budget(60, False, 2)
+        self.assertLess(normal.bitrate_mbps, silent.bitrate_mbps)
+        self.assertLess(normal.estimate_mb(60, True), 20)
+        self.assertLess(settings.budget(120, True, 2).bitrate_mbps, normal.bitrate_mbps)
+        with self.assertRaises(MediaError):
+            settings.budget(7200, True, 2)
+
+    def test_vdf_windows_paths_and_nested_folders(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / 'settings.vdf'
+            p.write_text(
+                '"UserLocalConfigStore" { "GameRecording" { "BackgroundRecordPath" "D:\\recordings" } }'
+            )
+            self.assertEqual(
+                read_vdf(p)['UserLocalConfigStore']['GameRecording']['BackgroundRecordPath'],
+                r'D:\recordings',
+            )
+        self.assertAlmostEqual(iso_duration('PT1H59M57.443S'), 7197.443)
+
+
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+class MediaIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix='studio-tests-')
+        cls.root = Path(cls.temp.name)
+        cls.folder = cls.root / 'with spaces' / 'video' / 'bg_123_20261026_120000'
+        cls.folder.mkdir(parents=True)
+        command = [
+            'ffmpeg',
+            '-v',
+            'error',
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=red:s=320x180:r=20:d=6,drawbox=x=0:y=0:w=iw:h=ih:color=blue:t=fill:enable=gte(t\\,3)',
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=440:sample_rate=48000:duration=6',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-g',
+            '20',
+            '-keyint_min',
+            '20',
+            '-sc_threshold',
+            '0',
+            '-pix_fmt',
+            'yuv420p',
+            '-threads',
+            '2',
+            '-c:a',
+            'aac',
+            '-f',
+            'dash',
+            '-seg_duration',
+            '1',
+            '-use_timeline',
+            '0',
+            '-use_template',
+            '1',
+            '-init_seg_name',
+            'init-stream$RepresentationID$.m4s',
+            '-media_seg_name',
+            'chunk-stream$RepresentationID$-$Number%05d$.m4s',
+            'session.mpd',
+        ]
+        subprocess.run(command, check=True, capture_output=True, cwd=cls.folder)
+        # Simulate Steam's rolling deletion: only the last four seconds remain.
+        ns = '{urn:mpeg:dash:schema:mpd:2011}'
+        tree = ET.parse(cls.folder / 'session.mpd')
+        tree.getroot().find(ns + 'Period').set('start', 'PT2S')
+        for template in tree.getroot().iter(ns + 'SegmentTemplate'):
+            template.set('startNumber', '3')
+        tree.write(cls.folder / 'session.mpd')
+        for path in cls.folder.glob('chunk*'):
+            if int(path.stem.rsplit('-', 1)[-1]) < 3:
+                path.unlink()
+        cls.source_hash = cls.fingerprint()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    @classmethod
+    def fingerprint(cls):
+        return {
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in cls.folder.iterdir()
+            if p.is_file()
+        }
+
+    def recording(self):
+        r = parse_recording(self.folder / 'session.mpd', {'123': 'Example Game'})
+        inspect_recording(r)
+        return r
+
+    def playlist(self, r, name):
+        return Playlist(r, self.root / name)
+
+    def pixel(self, path, time):
+        result = subprocess.run(
+            [
+                'ffmpeg',
+                '-v',
+                'error',
+                '-ss',
+                str(time),
+                '-i',
+                str(path),
+                '-frames:v',
+                '1',
+                '-vf',
+                'scale=1:1',
+                '-pix_fmt',
+                'rgb24',
+                '-f',
+                'rawvideo',
+                '-',
+            ],
+            capture_output=True,
+            check=True,
+        )
+        return tuple(result.stdout[:3])
+
+    def test_discovery_surviving_window(self):
+        r = self.recording()
+        self.assertEqual(r.game, 'Example Game')
+        self.assertEqual(r.source_offset, 2)
+        self.assertAlmostEqual(r.duration, 4, delta=0.06)
+        self.assertTrue(r.warnings)
+
+    def test_named_screenshot_and_marker(self):
+        timeline = self.folder.parent.parent / 'timelines'
+        timeline.mkdir(exist_ok=True)
+        from datetime import datetime
+
+        epoch = datetime(2026, 10, 26, 12, tzinfo=UTC).timestamp()
+        (timeline / 'timeline_123_test.json').write_text(
+            json.dumps(
+                {
+                    'daterecorded': epoch,
+                    'entries': [
+                        {'type': 'usermarker', 'time': 4000, 'title': 'Win'},
+                        {'type': 'screenshot', 'time': 3000, 'title': 'Still'},
+                    ],
+                }
+            )
+        )
+        self.assertEqual(self.recording().markers, [(1, 'Screenshot', 'Still'), (2, 'Marker', 'Win')])
+
+    def test_precise_multicut_export_has_expected_frames_and_audio(self):
+        r = self.recording()
+        p = self.playlist(r, 'export-playlist')
+        out = self.root / 'joined.mp4'
+        export_video(
+            Runner(), p, [(0.25, 0.75), (1.25, 2.25)], out, ExportSettings(height=90, preset='ultrafast')
+        )
+        data = ffprobe(
+            [
+                '-show_entries',
+                'format=duration:stream=codec_type,width,height,start_time,duration',
+                str(out),
+            ]
+        )
+        self.assertAlmostEqual(float(data['format']['duration']), 1.5, delta=0.08)
+        self.assertEqual({s['codec_type'] for s in data['streams']}, {'video', 'audio'})
+        self.assertEqual(next(s for s in data['streams'] if s['codec_type'] == 'video')['height'], 90)
+        red = self.pixel(out, 0.1)
+        blue = self.pixel(out, 0.8)
+        self.assertGreater(red[0], red[2] + 150)
+        self.assertGreater(blue[2], blue[0] + 150)
+        self.assertEqual(self.fingerprint(), self.source_hash)
+        with self.assertRaises(MediaError):
+            export_video(Runner(), p, [(0, 1)], out, ExportSettings())
+
+    def test_no_audio_export_and_quality_preview(self):
+        r = self.recording()
+        p = Playlist(r, self.root / 'silent-playlist', audio=-1)
+        out = self.root / 'silent.mp4'
+        export_video(Runner(), p, [(0, 0.6)], out, ExportSettings(height=90, preset='ultrafast'))
+        data = ffprobe(['-show_entries', 'stream=codec_type', str(out)])
+        self.assertEqual([s['codec_type'] for s in data['streams']], ['video'])
+        source, encoded, sample = quality_sample(
+            Runner(), p, 1.4, ExportSettings(height=90, preset='ultrafast'), self.root / 'sample'
+        )
+        self.assertTrue(all(path.stat().st_size > 0 for path in (source, encoded, sample)))
+
+    def test_playback_window_is_lossless_and_seekable(self):
+        r = self.recording()
+        p = self.playlist(r, 'playback')
+        window = prepare_playback_window(p, 1.4, self.root / 'windows')
+        data = ffprobe(
+            ['-show_entries', 'format=duration:stream=codec_type,width,height', str(window.path)]
+        )
+        self.assertEqual(next(s for s in data['streams'] if s['codec_type'] == 'video')['height'], 180)
+        self.assertAlmostEqual(float(data['format']['duration']), 4, delta=0.1)
+        self.assertGreater(len(window.frames), 70)
+        self.assertEqual(window.frames, tuple(sorted(window.frames)))
+        self.assertGreater(self.pixel(window.path, 0.2)[0], 200)
+        self.assertGreater(self.pixel(window.path, 1.4)[2], 200)
+
+    def test_cancelled_export_publishes_nothing(self):
+        r = self.recording()
+        p = self.playlist(r, 'cancel')
+        runner = Runner()
+        runner.cancel()
+        out = self.root / 'cancelled.mp4'
+        with self.assertRaisesRegex(MediaError, 'Cancelled'):
+            export_video(runner, p, [(0, 1)], out, ExportSettings())
+        self.assertFalse(out.exists())
+        self.assertFalse(list(self.root.glob('.steam-studio-*')))
+
+    def test_size_cap_colors_and_preview(self):
+        playlist = self.playlist(self.recording(), 'limit-playlist')
+        out = self.root / 'limited.mp4'
+        settings = ExportSettings(limit_mb=0.12, overrides=((1.25, 2.25, 50, 100, 100),))
+        export_video(Runner(), playlist, [(0.25, 0.75), (1.25, 2.25)], out, settings)
+        self.assertLess(out.stat().st_size, 120000)
+        self.assertLess(self.pixel(out, 0.1)[1], 15)
+        self.assertGreater(self.pixel(out, 0.8)[1], 100)
+        source, encoded, _ = quality_sample(
+            Runner(), playlist, 1.5, settings.budget(1.5, True, 2), self.root / 'limit-preview'
+        )
+        self.assertLess(self.pixel(source, 0)[1], 15)
+        self.assertGreater(self.pixel(encoded, 0)[1], 100)
+        self.assertEqual(self.fingerprint(), self.source_hash)
+
+    def test_oversized_attempts_are_never_published(self):
+        playlist = self.playlist(self.recording(), 'oversize')
+        out = self.root / 'oversize.mp4'
+        rates = []
+
+        def too_large(runner, playlist, ranges, settings, temp, total, progress):
+            rates.append(settings.bitrate_mbps)
+            file = temp / 'large.mp4'
+            file.write_bytes(bytes(100000))
+            return file
+
+        with (
+            patch('steam_saver.media._encode_parts', side_effect=too_large),
+            self.assertRaisesRegex(MediaError, 'size limit'),
+        ):
+            export_video(Runner(), playlist, [(0, 1)], out, ExportSettings(limit_mb=0.1))
+        self.assertFalse(out.exists())
+        self.assertEqual(len(rates), 3)
+        self.assertGreater(rates[0], rates[1])
+        self.assertGreater(rates[1], rates[2])
+
+    def test_destination_without_hard_links(self):
+        from steam_saver.media import publish_file
+
+        original = self.root / 'original.mp4'
+        output = self.root / 'fallback.mp4'
+        original.write_bytes(b'copy')
+        with patch('steam_saver.media.os.link', side_effect=OSError):
+            publish_file(original, output)
+            original.write_bytes(b'changed')
+            with self.assertRaises(FileExistsError):
+                publish_file(original, output)
+        self.assertEqual(output.read_bytes(), b'copy')
+
+    def test_missing_middle_fragment_is_reported(self):
+        folder = self.root / 'broken'
+        shutil.copytree(self.folder, folder)
+        (folder / 'chunk-stream0-00004.m4s').unlink()
+        with self.assertRaisesRegex(ValueError, 'missing fragments'):
+            parse_recording(folder / 'session.mpd')
+
+    def test_adjusted_low_bitrate_comparison_and_thumbnail(self):
+        r = self.recording()
+        p = self.playlist(r, 'adjusted')
+        options = ExportSettings(height=144, bitrate_mbps=0.15, brightness=25, contrast=90, gamma=125)
+        original, encoded, video = quality_sample(
+            Runner(), p, 1.6, options, self.root / 'adjusted-sample'
+        )
+        self.assertGreater(self.pixel(encoded, 0)[1], self.pixel(original, 0)[1] + 30)
+        self.assertTrue(handle_frame(r, 1.6).startswith(b'\xff\xd8'))
+        self.assertTrue(video.is_file())
+        self.assertEqual(self.fingerprint(), self.source_hash)
+
+
+if __name__ == '__main__':
+    unittest.main()

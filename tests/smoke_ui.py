@@ -1,0 +1,270 @@
+"""Exercise the full GUI on generated footage in a temporary library."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from steam_saver.shortcuts import ShortcutDialog
+from steam_saver.timeline import DRAFT, OUTPUT
+from steam_saver.ui import STYLE, MainWindow
+from steam_saver.viewer import QualityDialog
+
+
+def generate(root):
+    folder = root / 'video' / 'bg_123_20260101_120000'
+    folder.mkdir(parents=True)
+    subprocess.run(
+        [
+            'ffmpeg',
+            '-v',
+            'error',
+            '-f',
+            'lavfi',
+            '-i',
+            'testsrc2=s=320x180:r=20:d=130',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-g',
+            '20',
+            '-sc_threshold',
+            '0',
+            '-pix_fmt',
+            'yuv420p',
+            '-threads',
+            '2',
+            '-f',
+            'dash',
+            '-seg_duration',
+            '1',
+            '-use_timeline',
+            '0',
+            '-use_template',
+            '1',
+            'session.mpd',
+        ],
+        check=True,
+        cwd=folder,
+    )
+
+
+def exercise(window):
+    timeline = window.timeline
+    yield lambda: window.current_window and not window.loading_source
+    assert not window.undo_button.isEnabled() and not window.redo_button.isEnabled()
+    states = []
+    window.player.playbackStateChanged.connect(states.append)
+    timeline.markers = [(5.0, 'Marker', 'Test'), (125.25, 'Screenshot', 'Still')]
+    window.highlight(1)
+    yield lambda: not window.switching and abs(window.source_position() - 5) < 0.065
+    window.highlight(1)
+    yield lambda: not window.switching and abs(window.source_position() - 125.25) < 0.065
+    window.highlight(-1)
+    yield lambda: not window.switching and abs(window.source_position() - 5) < 0.065
+    assert window.player.PlaybackState.PlayingState not in states
+    assert window.video.videoSink().videoFrame().isValid()
+    window.set_source_position(30.25, False)
+    yield lambda: abs(window.source_position() - 30.25) < 0.065
+    window.selection_changed(25, 40)
+    window.trim_selection()
+    window.selection_changed(31, 34)
+    window.cut_selection()
+    assert window.edit.kept() == [(25, 31), (34, 40)]
+    window.undo()
+    assert window.edit.kept() == [(25, 40)] and window.redo_button.isEnabled()
+    window.redo()
+    assert window.edit.kept() == [(25, 31), (34, 40)]
+    window.selection_changed(32, 33)
+    window.add_selection()
+    assert len(window.edit.kept()) == 3
+    window.save_edit()
+    assert window.edit_path().is_file()
+    window.set_source_position(59.4, True)
+    yield lambda: window.current_window.block == 1 and not window.loading_source
+    # Qt can report the preceding frame until the playback clock advances.
+    assert window.pending_position >= 60
+    assert window.source_position() >= 60 - timeline.frame - 0.002, window.source_position()
+    yield lambda: window.source_position() >= 60
+    window.set_source_position(125.25, False)
+    yield lambda: window.current_window.block == 2 and not window.loading_source
+    assert abs(window.source_position() - 125.25) < 0.1
+    assert len(window.windows) <= 3
+    window.mode.setCurrentIndex(1)
+    yield lambda: window.bitrate.isVisible()
+    assert window.bitrate.lineEdit().width() > 60 and not window.quality.isVisible()
+    window.apply_profile(4)
+    assert window.export_settings().bitrate_mbps == 0.15
+    assert window.export_settings().height == 240
+    window.destination.setText(str(window.state_dir))
+    window.remember_folder()
+    assert json.loads(window.config_path.read_text())['output_folder'] == str(window.state_dir)
+    assert window.filename.text().endswith('.mp4')
+    window.adjustments['Brightness'].setValue(10)
+    window.video.canvas.set_zoom(2)
+    assert not window.video.canvas.image.isNull()
+    window.selection_changed(10, 15)
+    timeline.setFocus()
+    QTest.keyClick(timeline, Qt.Key_I)
+    assert abs(timeline.selection[0] - 125.25) < 0.1, (
+        timeline.selection,
+        window.isActiveWindow(),
+        window.cursor_time(),
+    )
+    assert timeline.selection[1] == timeline.duration
+    window.selection_changed(10, 45)
+    QTest.keyClick(timeline, Qt.Key_K)
+    assert window.player.isPlaying()
+    QTest.keyClick(timeline, Qt.Key_K)
+    assert not window.player.isPlaying()
+    QTest.keyClick(timeline, Qt.Key_K, Qt.ControlModifier)
+    assert window.edit.kept() == [(10, 45)]
+    window.scope.setCurrentIndex(1)
+    window.adjustments['Gamma'].setValue(115)
+    assert window.edit.colors_at(20)['Gamma'] == 115
+    assert window.edit.colors_at(85)['Gamma'] == 100
+    assert window.export_settings().at(20).brightness == 10
+    for lane in [DRAFT, OUTPUT]:
+        start = QPoint(round(timeline.x(20)), lane + 10)
+        before = len(window.history)
+        QTest.mousePress(timeline, Qt.LeftButton, Qt.NoModifier, start)
+        for dx in (10, 30, 40):
+            QTest.mouseMove(timeline, start + QPoint(dx, 0))
+        QTest.mouseRelease(timeline, Qt.LeftButton, Qt.NoModifier, start + QPoint(40, 0))
+        assert len(window.history) == before + 1
+        moved = timeline.selection
+        assert moved[0] > 10
+        assert window.edit.colors_at(moved[1] - 0.1)['Gamma'] == (115 if lane == OUTPUT else 100)
+        window.undo()
+        assert timeline.selection == (10, 45)
+        window.redo()
+        assert timeline.selection == moved
+        window.undo()
+    window.selection_changed(20, 35)
+    assert not window.redo_button.isEnabled()
+    grip = QPoint(round(timeline.x(20)) - 6, DRAFT + 10)
+    QTest.mousePress(timeline, Qt.LeftButton, Qt.NoModifier, grip)
+    assert window.thumb.isVisible()
+    yield lambda: not window.frame_job
+    assert not window.thumb.pixmap().isNull()
+    QTest.mouseRelease(timeline, Qt.LeftButton, Qt.NoModifier, grip)
+    assert not window.thumb.isVisible()
+    window.save_edit()
+    saved = json.loads(window.edit_path().read_text())
+    assert saved['adjustments']['Brightness'] == 10 and saved['overrides'] == [[10, 45, {'Gamma': 115}]]
+    dialog = ShortcutDialog(window.bindings, [], window)
+    dialog.show()
+    dialog.search.setText('play or pause')
+    assert not dialog.rows['Playback'][0].isHidden() and dialog.rows['Editing'][0].isHidden()
+    dialog.blender.setChecked(True)
+    dialog.select.setCurrentIndex(1)
+    assert timeline.blender and timeline.select_button == Qt.RightButton
+    assert json.loads(window.config_path.read_text())['right_select']
+    dialog.close()
+    window.activateWindow()
+    yield lambda: window.isActiveWindow()
+    timeline.setFocus()
+    QTest.mouseClick(timeline, Qt.RightButton, Qt.NoModifier, QPoint(round(timeline.x(20)), OUTPUT + 6))
+    assert timeline.target == ('move', 0)
+    QTest.keyClick(timeline, Qt.Key_G)
+    assert timeline.transforming and timeline.drag == 'move'
+    QTest.keyClick(timeline, Qt.Key_Escape)
+    assert not timeline.transforming
+    QTest.keyClick(timeline, Qt.Key_S)
+    assert timeline.transforming and timeline.drag == 'scale'
+    QTest.keyClick(timeline, Qt.Key_Escape)
+    with patch('steam_saver.ui.confirm_removal', return_value=False):
+        window.remove_shortcut()
+    assert window.edit.kept() == [(10, 45)]
+    with patch('steam_saver.ui.confirm_removal', return_value=True):
+        window.remove_shortcut()
+    assert not window.edit.kept()
+    window.undo()
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+        window.full_recording()
+    assert window.edit.kept() == [(10, 45)]
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        window.full_recording()
+    assert window.edit.kept() == [(0, timeline.duration)]
+    window.undo()
+    assert window.edit.kept() == [(10, 45)]
+    window.mode.setCurrentIndex(2)
+    window.limit.setValue(0.1)
+    assert not window.export_button.isEnabled()
+    window.limit.setValue(20)
+    assert window.export_button.isEnabled()
+    window.set_source_position(20, False)
+    yield lambda: not window.switching
+    window.preview_quality()
+    preview = window.findChild(QualityDialog)
+    assert preview.isFullScreen() and preview.loading.isVisible()
+    preview.reject()
+    yield lambda: window.runner is None
+    window.preview_quality()
+    preview = next(d for d in window.findChildren(QualityDialog) if d.isVisible())
+    yield lambda: window.runner is None and hasattr(preview, 'canvas') and preview.canvas.isVisible()
+    assert preview.isFullScreen(), (preview.windowState(), preview.isVisible(), preview.size())
+    preview.toggle_fullscreen()
+    assert not preview.isFullScreen()
+    preview.reject()
+
+
+def main():
+    app = QApplication(['smoke', '-platform', 'offscreen'])
+    print('Qt platform', app.platformName(), flush=True)
+    app.setStyle('Fusion')
+    app.setStyleSheet(STYLE)
+    with (
+        tempfile.TemporaryDirectory() as state,
+        patch('steam_saver.discovery.steam_paths', return_value=[]),
+    ):
+        root = Path(state)
+        generate(root)
+        window = MainWindow(extra=[root], state_dir=root / 'settings')
+        errors = []
+        window.show_error = errors.append
+        window.audio.setMuted(True)
+        window.show()
+        window.activateWindow()
+        actions = exercise(window)
+        ready = lambda: True
+        start = time.monotonic()
+        timer = QTimer()
+
+        def tick():
+            nonlocal ready
+            try:
+                if errors:
+                    raise AssertionError(errors)
+                if time.monotonic() - start > 55:
+                    raise AssertionError('Timed out waiting for the editor')
+                if ready():
+                    ready = next(actions)
+                return
+            except StopIteration:
+                print('PASS: playback, history, shortcuts, settings, section colors, dragging, preview')
+                code = 0
+            except Exception:  # noqa: BLE001 - fail the process on any Qt callback error
+                traceback.print_exc()
+                code = 1
+            timer.stop()
+            window.close()
+            app.exit(code)
+
+        timer.timeout.connect(tick)
+        timer.start(75)
+        return app.exec()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

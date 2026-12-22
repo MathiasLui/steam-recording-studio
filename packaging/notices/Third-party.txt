@@ -1,0 +1,22 @@
+Steam Recording Studio uses the following third-party software.
+
+Python — Python Software Foundation License
+https://www.python.org/downloads/source/
+
+Qt 6.10.2, PySide6 6.10.2 and Shiboken 6.10.2 — LGPLv3
+https://download.qt.io/archive/qt/6.10/6.10.2/
+https://download.qt.io/official_releases/QtForPython/pyside6/
+https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.10.2
+
+Qt Multimedia uses dynamically loaded FFmpeg libraries from the Qt distribution.
+FFmpeg — LGPLv2.1 or later
+https://ffmpeg.org/
+https://download.qt.io/official_releases/QtForPython/
+
+The Qt shared libraries and plugins remain separate and may be replaced
+with compatible builds. The included license texts apply to their respective
+components. Nothing here restricts reverse engineering for debugging such
+modifications.
+
+Optional FFmpeg and ffprobe command-line programs are obtained separately.
+https://pypi.org/project/ffmpeg-binaries/1.1.0/

@@ -1,0 +1,1829 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from bisect import bisect_right
+from contextlib import contextmanager
+from copy import deepcopy
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QObject,
+    QPoint,
+    QRunnable,
+    QStandardPaths,
+    Qt,
+    QThreadPool,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtWidgets import (
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QSplitter,
+    QTabBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import __version__
+from .desktop import open_folder, open_terminal
+from .discovery import discover
+from .edit import CHANNELS, DEFAULTS, Edit, timecode
+from .media import (
+    ExportSettings,
+    MediaError,
+    Playlist,
+    Runner,
+    export_video,
+    ffprobe,
+    handle_frame,
+    inspect_recording,
+    prepare_playback_window,
+    quality_sample,
+)
+from .shortcuts import ShortcutDialog, register
+from .timeline import GOLD, PURPLE, Overview, Timeline
+from .viewer import QualityDialog, Viewer
+from .widgets import Choice, SpeedBox, confirm_removal, icon, tool
+
+CRF_HINT = 'Compare quality for a sample size estimate. Choose File size limit for upload caps.'
+
+PROFILES = {
+    'Original size · High quality': (0, 20, 0, 'fast'),
+    '1080p · Balanced': (1080, 23, 0, 'fast'),
+    '720p · Share': (720, 28, 0, 'veryfast'),
+    '480p · Small file': (480, 28, 1, 'veryfast'),
+    '240p · Lo-fi': (240, 42, 0.15, 'veryfast'),
+}
+
+
+STYLE = """
+QWidget { background: #10161e; color: #dbe5ef; font-family: "Segoe UI", "Noto Sans", "DejaVu Sans", sans-serif; font-size: 13px; }
+QMainWindow, QDialog { background: #10161e; }
+QLabel#title { font-size: 18px; font-weight: 700; color: #f0f6fc; }
+QLabel#subtitle { color: #91a1b5; font-size: 12px; }
+QLabel#section { color: #91a1b5; font-size: 11px; font-weight: 700; }
+QLabel#game { font-size: 15px; font-weight: 700; color: #eef4fa; }
+QLabel#clock { font-family: monospace; font-size: 12px; color: #c8d8e9; }
+QLabel#thumb { background: #0b1119; padding: 3px; border: 1px solid #61dce7; }
+QTabBar::tab { background: #15202d; color: #a4b7ca; padding: 7px; border-bottom: 2px solid #253344; }
+QTabBar::tab:selected { background: #203744; color: #b7f5f8; border-color: #58dbe0; }
+QPushButton#tool { padding: 2px; border: none; background: transparent; }
+QPushButton#tool:hover, QPushButton:checked { background: #2a4357; }
+QPushButton#play { padding: 2px; background: #226673; border: none; }
+QPushButton#play:hover { background: #278693; }
+QScrollBar:vertical { width: 10px; background: #111922; margin: 3px 0; }
+QScrollBar::handle:vertical { background: #405267; border-radius: 4px; min-height: 34px; }
+QScrollBar::handle:vertical:hover { background: #61798d; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QPushButton { background: #202d3b; border: 1px solid #334355; border-radius: 5px; padding: 6px 9px; }
+QPushButton:hover { background: #304357; border-color: #64a4b1; }
+QPushButton:pressed { background: #3b566b; }
+QPushButton:disabled { color: #637284; background: #18222d; border-color: #26323f; }
+QPushButton#primary { color: #0b252b; background: #58dbe0; border: 0; font-weight: 700; padding: 10px; }
+QPushButton#primary:hover { background: #8ce8eb; }
+QPushButton#primary:disabled { color: #637284; background: #20343e; }
+QLineEdit, QComboBox, QDoubleSpinBox { background: #18232f; border: 1px solid #344355; border-radius: 5px; padding: 6px; selection-background-color: #277e8c; }
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; border: 0; }
+QDoubleSpinBox QLineEdit { padding: 0 5px; border: 0; background: transparent; }
+QLineEdit:focus, QComboBox:focus { border-color: #58dbe0; }
+QComboBox QAbstractItemView { background: #1c2937; selection-background-color: #2d5e72; }
+QListWidget { background: #141e29; border: 1px solid #253344; border-radius: 4px; outline: none; }
+QListWidget::item { padding: 13px 10px; border-bottom: 1px solid #263341; }
+QListWidget::item:selected { background: #214d60; color: white; border-left: 3px solid #58dbe0; }
+QListWidget::item:hover { background: #203345; }
+QSplitter::handle { background: #263341; width: 1px; height: 1px; }
+QProgressBar { border: 0; border-radius: 4px; background: #263443; height: 7px; text-align: center; }
+QProgressBar::chunk { background: #58dbe0; border-radius: 4px; }
+QSlider::groove:horizontal { height: 4px; background: #344456; border-radius: 2px; }
+QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: #68d8df; border-radius: 6px; }
+QScrollBar:horizontal { background: #17232f; height: 12px; }
+QScrollBar::handle:horizontal { background: #44576a; min-width: 25px; border-radius: 5px; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QStatusBar { background: #18232e; color: #9eafc1; }
+QToolTip { background: #243749; color: #fff; border: 1px solid #4a657d; padding: 5px; }
+"""
+
+
+def button(text, callback, primary=False):
+    b = QPushButton(text)
+    b.clicked.connect(callback)
+    if primary:
+        b.setObjectName('primary')
+    return b
+
+
+def label(text, name=None):
+    w = QLabel(text)
+    if name:
+        w.setObjectName(name)
+    return w
+
+
+def parse_time(text):
+    parts = text.strip().split(':')
+    if len(parts) > 3:
+        raise ValueError('Use HH:MM:SS.mmm or seconds')
+    values = [float(x) for x in parts]
+    if any(x < 0 for x in values):
+        raise ValueError('Time cannot be negative')
+    result = 0
+    for val in values:
+        result = result * 60 + val
+    import math
+
+    if not math.isfinite(result):
+        raise ValueError('Invalid time')
+    return result
+
+
+class Signals(QObject):
+    result = Signal(object)
+    error = Signal(str)
+    finished = Signal()
+    progress = Signal(float)
+
+
+class Job(QRunnable):
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+        self.signals = Signals()
+
+    def run(self):
+        try:
+            self.signals.result.emit(self.fn(self.signals.progress.emit))
+        except Exception as error:  # noqa: BLE001 - forward worker failures to the UI
+            self.signals.error.emit(str(error))
+        finally:
+            self.signals.finished.emit()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, extra=(), state_dir=None):
+        super().__init__()
+        self.setWindowTitle('Steam Recording Studio')
+        self.setMinimumSize(1080, 680)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1510, screen.width() - 48), min(980, screen.height() - 72))
+        config = os.environ.get('APPDATA') if os.name == 'nt' else os.environ.get('XDG_CONFIG_HOME')
+        self.state_dir = Path(
+            state_dir or Path(config or Path.home() / '.config') / 'steam-recording-studio'
+        )
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.config_path = self.state_dir / 'settings.json'
+        try:
+            self.config = json.loads(self.config_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            self.config = {}
+        self.extra = list(dict.fromkeys([*self.config.get('folders', []), *map(str, extra)]))
+        self.temp = tempfile.TemporaryDirectory(
+            prefix='steam-recording-studio-', ignore_cleanup_errors=True
+        )
+        self.recordings = []
+        self.recording = None
+        self.edit = None
+        self.playlist = None
+        self.jobs = set()
+        self.runner = None
+        self.history = []
+        self.future = []
+        self.fps = 60
+        self.preview_mode = None
+        self.pending_position = None
+        self.generation = 0
+        self.window_offset = 0
+        self.window_end = 0
+        self.current_window = None
+        self.windows = {}
+        self.preparing = set()
+        self.playback_request = 0
+        self.loading_source = False
+        self.load_playing = False
+        self.switching = False
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(3)
+        self.player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.audio.setVolume(0.7)
+        self.player.setAudioOutput(self.audio)
+        self.player.positionChanged.connect(self.position_changed)
+        self.player.playbackStateChanged.connect(
+            lambda state: self.play.setIcon(
+                icon('pause' if state == QMediaPlayer.PlaybackState.PlayingState else 'play')
+            )
+        )
+        self.player.mediaStatusChanged.connect(self.media_status)
+        self.player.errorOccurred.connect(
+            lambda e, m: self.statusBar().showMessage('Playback error: ' + m)
+        )
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.setInterval(450)
+        self.save_timer.timeout.connect(self.save_edit)
+        self.seek_timer = QTimer(self)
+        self.seek_timer.setSingleShot(True)
+        self.seek_timer.setInterval(35)
+        self.seek_timer.timeout.connect(self.flush_seek)
+        self.display_colors = None
+        self.before = None
+        self.valid_budget = True
+        self.build_ui()
+        self.bindings = register(self)
+        self.restore_settings()
+        self.set_busy_controls()
+        QTimer.singleShot(50, self.scan)
+
+    def build_ui(self):
+        root = QWidget()
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(16, 10, 12, 8)
+        outer.setSpacing(9)
+        header = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(self.windowIcon().pixmap(32, 32))
+        header.addWidget(logo)
+        header.addWidget(label('Steam Recording Studio', 'title'))
+        header.addWidget(label(f'v{__version__}', 'subtitle'))
+        header.addSpacing(15)
+        self.undo_button = tool('undo', 'Undo  ·  Ctrl+Z', self.undo)
+        self.redo_button = tool('redo', 'Redo  ·  Ctrl+Shift+Z', self.redo)
+        header.addWidget(self.undo_button)
+        header.addWidget(self.redo_button)
+        header.addStretch()
+        header.addWidget(button('Shortcuts   F1', self.help))
+        outer.addLayout(header)
+        split = QSplitter(Qt.Horizontal)
+        outer.addWidget(split, 1)
+        self.build_library(split)
+        self.build_editor(split)
+        self.build_export(split)
+        split.setSizes([230, 930, 315])
+        split.setStretchFactor(1, 1)
+        self.statusBar().showMessage('Ready')
+
+    def build_library(self, split):
+        library = QWidget()
+        library.setMinimumWidth(204)
+        lib = QVBoxLayout(library)
+        lib.setContentsMargins(0, 0, 12, 0)
+        row = QHBoxLayout()
+        row.addWidget(label('RECORDINGS', 'section'))
+        row.addStretch()
+        self.refresh = tool('refresh', 'Refresh library', self.scan)
+        row.addWidget(self.refresh)
+        row.addWidget(tool('add', 'Add recording folder', self.add_folder))
+        lib.addLayout(row)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('Search games or dates…')
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter_library)
+        lib.addWidget(self.search)
+        self.library = QListWidget()
+        self.library.currentItemChanged.connect(self.open_item)
+        lib.addWidget(self.library, 3)
+        self.library_info = label('Detecting Steam…', 'subtitle')
+        lib.addWidget(self.library_info)
+        row = QHBoxLayout()
+        self.source_button = button('Open source folder', self.open_source)
+        self.source_button.setIcon(icon('folder'))
+        row.addWidget(self.source_button, 1)
+        self.terminal = tool('terminal', 'Open in terminal', self.open_in_terminal)
+        row.addWidget(self.terminal)
+        lib.addLayout(row)
+        lib.addSpacing(10)
+        lib.addWidget(label('SECTIONS', 'section'))
+        self.tabs = QTabBar()
+        self.tabs.addTab('Kept')
+        self.tabs.addTab('Excluded')
+        self.tabs.setExpanding(True)
+        lib.addWidget(self.tabs)
+        self.cuts_list = QListWidget()
+        self.cuts_list.setMinimumHeight(94)
+        self.cuts_list.itemClicked.connect(self.pick_list)
+        self.cuts_list.itemDoubleClicked.connect(self.play_list)
+        self.cuts_list.currentRowChanged.connect(self.section_actions)
+        lib.addWidget(self.cuts_list, 2)
+        row = QHBoxLayout()
+        self.play_section = button('Preview', self.play_list)
+        self.change_section = button('Remove', self.change_list)
+        row.addWidget(self.play_section)
+        row.addWidget(self.change_section)
+        lib.addLayout(row)
+        self.tabs.currentChanged.connect(self.populate_sections)
+        self.section_actions()
+        split.addWidget(library)
+
+    def build_editor(self, split):
+        center = QWidget()
+        content = QVBoxLayout(center)
+        content.setContentsMargins(12, 0, 12, 0)
+        content.setSpacing(7)
+        top = QHBoxLayout()
+        self.game_title = label('Choose a recording', 'game')
+        self.game_title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.meta = label('', 'subtitle')
+        top.addWidget(self.game_title, 1)
+        top.addWidget(self.meta)
+        top.addSpacing(8)
+        self.video = Viewer()
+        canvas = self.video.canvas
+        self.video_zoom = button('Fit', lambda: canvas.set_zoom(1))
+        self.video_zoom.setToolTip('Reset preview zoom · Double-click video')
+        self.video_zoom.setFixedWidth(66)
+        canvas.zoomChanged.connect(lambda z: self.video_zoom.setText('Fit' if z == 1 else f'{z:.2g}×'))
+        top.addWidget(tool('minus', 'Zoom out of video', lambda: canvas.set_zoom(canvas.zoom / 1.5)))
+        top.addWidget(self.video_zoom)
+        top.addWidget(tool('add', 'Zoom into video', lambda: canvas.set_zoom(canvas.zoom * 1.5)))
+        content.addLayout(top)
+        self.player.setVideoOutput(self.video.native)
+        self.video.videoSink().videoFrameChanged.connect(self.first_frame)
+        content.addWidget(self.video, 1)
+        self.notice = label('', 'subtitle')
+        self.notice.setWordWrap(True)
+        self.notice.hide()
+        content.addWidget(self.notice)
+        controls = QHBoxLayout()
+        controls.setSpacing(4)
+        self.play = tool('play', 'Play or pause  ·  Space or K', self.toggle_play)
+        self.play.setObjectName('play')
+        controls.addWidget(self.play)
+        for name, tip, fn in [
+            ('back', 'Back 5 seconds  ·  ←', lambda: self.seek_by(-5)),
+            ('previous', 'Previous frame  ·  Q', lambda: self.step(-1)),
+            ('next', 'Next frame  ·  E', lambda: self.step(1)),
+            ('forward', 'Forward 5 seconds  ·  →', lambda: self.seek_by(5)),
+        ]:
+            controls.addWidget(tool(name, tip, fn))
+        controls.addSpacing(6)
+        self.clock = label('00:00:00.000 / 00:00:00', 'clock')
+        controls.addWidget(self.clock)
+        controls.addStretch()
+        self.speed = SpeedBox()
+        self.speed.currentIndexChanged.connect(
+            lambda: self.player.setPlaybackRate(self.speed.currentData())
+        )
+        canvas.speedStep.connect(self.speed.step)
+        controls.addWidget(self.speed)
+        self.volume = QSlider(Qt.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setValue(70)
+        self.volume.setFixedWidth(62)
+        self.volume.setToolTip('Volume')
+        self.volume.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
+        controls.addWidget(
+            tool('volume', 'Toggle mute', lambda: self.audio.setMuted(not self.audio.isMuted()))
+        )
+        controls.addWidget(self.volume)
+        content.addLayout(controls)
+        self.timeline = Timeline()
+        self.timeline.setEnabled(False)
+        self.timeline.seek.connect(self.seek_to)
+        self.timeline.selectionChanged.connect(self.selection_changed)
+        self.timeline.sectionSelected.connect(self.pick_section)
+        self.timeline.sectionChanged.connect(self.move_section)
+        self.timeline.markerClicked.connect(self.jump_highlight)
+        self.timeline.hint.connect(self.statusBar().showMessage)
+        self.timeline.preview.connect(self.request_frame)
+        self.timeline.previewEnded.connect(self.hide_frame)
+        self.timeline.editStarted.connect(self.begin_change)
+        self.timeline.previewEnded.connect(self.end_change)
+        self.thumb = QLabel(self, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.thumb.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.thumb.setObjectName('thumb')
+        self.thumb.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.thumb.hide()
+        self.frame_job = False
+        self.frame_pending = None
+        self.frame_session = 0
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.prev_marker = tool('left', 'Previous highlight  ·  Shift+←', lambda: self.highlight(-1))
+        self.next_marker = tool('right', 'Next highlight  ·  Shift+→', lambda: self.highlight(1))
+        row.addWidget(self.prev_marker)
+        for name, title, color in [('marker', 'Marker', GOLD), ('photo', 'Screenshot', PURPLE)]:
+            symbol = QLabel()
+            symbol.setPixmap(icon(name, color).pixmap(15, 15))
+            row.addWidget(symbol)
+            row.addWidget(label(title, 'subtitle'))
+            row.addSpacing(5)
+        row.addWidget(self.next_marker)
+        row.addStretch()
+        row.addWidget(label('Shift+drag to select', 'subtitle'))
+        row.addWidget(
+            tool('minus', 'Zoom out of timeline', lambda: self.timeline.set_zoom(self.timeline.zoom / 2))
+        )
+        row.addWidget(
+            tool('add', 'Zoom into timeline', lambda: self.timeline.set_zoom(self.timeline.zoom * 2))
+        )
+        row.addWidget(tool('fit', 'Fit recording', lambda: self.timeline.set_zoom(1)))
+        content.addLayout(row)
+        self.overview = Overview(self.timeline)
+        content.addWidget(self.overview)
+        content.addWidget(self.timeline)
+        select = QHBoxLayout()
+        self.in_time, self.out_time = QLineEdit(), QLineEdit()
+        for title, field, which in [
+            ('Set in', self.in_time, 'start'),
+            ('Set out', self.out_time, 'end'),
+        ]:
+            field.setText('00:00:00.000')
+            field.setMaximumWidth(118)
+            field.setMinimumWidth(96)
+            field.editingFinished.connect(self.read_selection)
+            control = button(title, lambda checked=False, key=which: self.set_boundary(key))
+            control.setToolTip(f'Set {which} at playhead  ·  ' + ('I' if which == 'start' else 'O'))
+            select.addWidget(control)
+            select.addWidget(field)
+        self.selection_length = label('', 'subtitle')
+        select.addWidget(self.selection_length)
+        select.addStretch()
+        select.addWidget(button('Play selection', self.preview_selection))
+        content.addLayout(select)
+        actions = QHBoxLayout()
+        for title, tip, fn in [
+            ('Keep only', 'Replace the edit with this selection  ·  Ctrl+K', self.trim_selection),
+            ('Add section', 'Include the selection in the edit  ·  A', self.add_selection),
+            ('Remove section', 'Exclude the selection  ·  X', self.cut_selection),
+            ('Reset edit', 'Restore the full recording', self.full_recording),
+        ]:
+            action = button(title, fn)
+            action.setToolTip(tip)
+            actions.addWidget(action)
+        content.addLayout(actions)
+        bottom = QHBoxLayout()
+        bottom.addWidget(label('Drag green sections to edit', 'subtitle'))
+        bottom.addStretch()
+        self.output_summary = label('', 'subtitle')
+        bottom.addWidget(self.output_summary)
+        bottom.addWidget(button('Play edit', self.preview_edit))
+        content.addLayout(bottom)
+        split.addWidget(center)
+
+    def build_export(self, split):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        side = QWidget()
+        sidebar = QVBoxLayout(side)
+        sidebar.setContentsMargins(14, 6, 14, 12)
+        sidebar.setSpacing(9)
+        row = QHBoxLayout()
+        row.addWidget(label('EXPORT', 'section'))
+        row.addStretch()
+        row.addWidget(label('MP4   /   H.264', 'subtitle'))
+        sidebar.addLayout(row)
+        self.profile = Choice()
+        self.profile.addItems([*PROFILES, 'Custom'])
+        self.profile.model().item(len(PROFILES)).setEnabled(False)
+        self.profile.setAccessibleName('Export preset')
+        sidebar.addWidget(self.profile)
+        self.form = QFormLayout()
+        self.form.setSpacing(8)
+        self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
+        def choice(name, values):
+            w = Choice()
+            for title, data in values:
+                w.addItem(title, data)
+            self.form.addRow(name, w)
+            return w
+
+        self.resolution = choice(
+            'Resolution',
+            [('Original', 0)] + [(f'{h}p', h) for h in (1440, 1080, 720, 480, 360, 240, 144)],
+        )
+        self.mode = choice(
+            'Rate control', [('Constant quality', 0), ('Target bitrate', 1), ('File size limit', 2)]
+        )
+        self.quality = choice(
+            'Quality (CRF)',
+            [
+                (f'{title} · {value}', value)
+                for title, value in [
+                    ('Excellent', 16),
+                    ('High', 20),
+                    ('Balanced', 23),
+                    ('Smaller', 28),
+                    ('Low', 34),
+                    ('Very low', 42),
+                    ('Minimum', 51),
+                ]
+            ],
+        )
+        self.quality.setCurrentIndex(1)
+        self.bitrate = QDoubleSpinBox()
+        self.bitrate.setRange(0.05, 200)
+        self.bitrate.setSingleStep(0.25)
+        self.bitrate.setValue(12)
+        self.bitrate.setSuffix(' Mb/s')
+        self.bitrate.setDecimals(2)
+        self.bitrate.setToolTip('Type a video bitrate in Mb/s or use ↑ and ↓')
+        self.bitrate.setMinimumHeight(34)
+        self.bitrate_row = QWidget()
+        rate = QHBoxLayout(self.bitrate_row)
+        rate.setContentsMargins(0, 0, 0, 0)
+        rate.setSpacing(2)
+        rate.addWidget(self.bitrate, 1)
+        rate.addWidget(tool('minus', 'Reduce bitrate', self.bitrate.stepDown))
+        rate.addWidget(tool('add', 'Increase bitrate', self.bitrate.stepUp))
+        self.form.addRow('Video bitrate', self.bitrate_row)
+        self.limit = QDoubleSpinBox()
+        self.limit.setRange(0.1, 100000)
+        self.limit.setDecimals(2)
+        self.limit.setSuffix(' MB')
+        self.limit.setValue(20)
+        self.limit.setToolTip(
+            'Strict cap in decimal MB. The finished file must be smaller than this limit.'
+        )
+        self.form.addRow('Upload limit', self.limit)
+        self.preset = choice(
+            'Encoder',
+            [('Fastest', 'veryfast'), ('Fast', 'fast'), ('Balanced', 'medium'), ('Slow', 'slow')],
+        )
+        self.preset.setCurrentIndex(1)
+        self.audio_tracks = choice('Audio', [])
+        self.audio_tracks.currentIndexChanged.connect(self.change_audio)
+        sidebar.addLayout(self.form)
+        self.estimate = label('', 'subtitle')
+        self.estimate.setWordWrap(True)
+        sidebar.addWidget(self.estimate)
+        self.adjust_button = button('Image adjustments', self.toggle_adjust)
+        self.adjust_button.setCheckable(True)
+        self.adjust_button.setIcon(icon('settings'))
+        sidebar.addWidget(self.adjust_button)
+        self.adjust_panel = QWidget()
+        sliders = QVBoxLayout(self.adjust_panel)
+        sliders.setContentsMargins(0, 0, 0, 0)
+        self.scope = Choice()
+        self.scope.setAccessibleName('Apply image adjustments to')
+        self.scope.addItem('Entire recording')
+        self.scope.currentIndexChanged.connect(self.refresh_adjustments)
+        self.scope.activated.connect(self.select_scope)
+        sliders.addWidget(self.scope)
+        self.scope_note = label('Cyan values override global settings.', 'subtitle')
+        self.scope_note.hide()
+        sliders.addWidget(self.scope_note)
+        self.adjustments = {}
+        self.readouts = {}
+        for key, (low, high, default) in CHANNELS.items():
+            row = QHBoxLayout()
+            row.addWidget(label(key))
+            w = QSlider(Qt.Horizontal)
+            w.setRange(low, high)
+            w.setValue(default)
+            w.setAccessibleName(key)
+            self.adjustments[key] = w
+            row.addWidget(w, 1)
+            readout = label(str(default) + '%', 'subtitle')
+            readout.setFixedWidth(40)
+            self.readouts[key] = readout
+            w.sliderPressed.connect(self.begin_change)
+            w.sliderReleased.connect(self.end_change)
+            w.valueChanged.connect(lambda value, name=key: self.apply_adjustments(name, value))
+            row.addWidget(readout)
+            sliders.addLayout(row)
+        self.reset_image = button('Reset global settings', self.reset_adjustments)
+        sliders.addWidget(self.reset_image)
+        self.adjust_panel.hide()
+        sidebar.addWidget(self.adjust_panel)
+        self.quality_button = button('Compare export quality', self.preview_quality)
+        self.quality_button.setToolTip('Encode a temporary sample near the playhead  ·  Ctrl+P')
+        sidebar.addWidget(self.quality_button)
+        sidebar.addSpacing(6)
+        sidebar.addWidget(label('SAVE TO', 'section'))
+        row = QHBoxLayout()
+        self.destination = QLineEdit()
+        self.destination.setAccessibleName('Export folder')
+        self.destination.editingFinished.connect(self.remember_folder)
+        self.destination.textChanged.connect(self.destination.setToolTip)
+        row.addWidget(self.destination, 1)
+        row.addWidget(tool('folder', 'Choose export folder', self.browse_output))
+        sidebar.addLayout(row)
+        self.filename = QLineEdit()
+        self.filename.setAccessibleName('MP4 filename')
+        self.filename.setPlaceholderText('Filename.mp4')
+        self.filename.textChanged.connect(self.filename.setToolTip)
+        sidebar.addWidget(self.filename)
+        self.export_button = button('Export MP4', self.export, True)
+        sidebar.addWidget(self.export_button)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        sidebar.addWidget(self.progress)
+        self.cancel_button = button('Cancel task', self.cancel_task)
+        sidebar.addWidget(self.cancel_button)
+        self.task_label = label('', 'subtitle')
+        self.task_label.setWordWrap(True)
+        self.task_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        sidebar.addWidget(self.task_label)
+        sidebar.addStretch()
+        scroll.setWidget(side)
+        scroll.setMinimumWidth(296)
+        split.addWidget(scroll)
+        self.profile.activated.connect(self.apply_profile)
+        self.profile.setToolTip('Export preset · Choose a starting point, then customize below')
+        self.choices = {
+            'resolution': self.resolution,
+            'mode': self.mode,
+            'quality': self.quality,
+            'preset': self.preset,
+        }
+        for widget in self.choices.values():
+            widget.currentIndexChanged.connect(self.settings_changed)
+        self.bitrate.valueChanged.connect(self.settings_changed)
+        self.limit.valueChanged.connect(self.settings_changed)
+
+    def start_job(self, fn, result, error=None):
+        job = Job(fn)
+        self.jobs.add(job)
+        job.signals.result.connect(result)
+        job.signals.error.connect(error or self.show_error)
+        job.signals.finished.connect(lambda: self.jobs.discard(job))
+        self.pool.start(job)
+        return job
+
+    def scan(self):
+        if not self.refresh.isEnabled():
+            return
+        self.save_edit()
+        self.refresh.setEnabled(False)
+        self.statusBar().showMessage('Scanning local Steam recording folders…')
+
+        def complete(data):
+            self.recordings, _, roots, errors = data
+            self.refresh.setEnabled(True)
+            self.filter_library()
+            count = len(self.recordings)
+            files = '1 recording' if count == 1 else f'{count} recordings'
+            folders = '1 folder' if len(roots) == 1 else f'{len(roots)} folders'
+            self.library_info.setText(f'{files} · {folders}')
+            self.library_info.setToolTip('\n'.join(map(str, roots)) or 'Use + to add a recording folder')
+            self.statusBar().showMessage(
+                f'Found {len(self.recordings)} recordings'
+                + (f' · {len(errors)} unreadable (see Shortcuts)' if errors else '')
+            )
+            self.scan_errors = errors
+
+        def fail(message):
+            self.refresh.setEnabled(True)
+            self.show_error(message)
+
+        self.start_job(lambda _: discover(self.extra), complete, fail)
+
+    def filter_library(self):
+        previous = self.recording.key if self.recording else None
+        self.library.blockSignals(True)
+        self.library.clear()
+        selected = None
+        query = self.search.text().casefold()
+        for recording in self.recordings:
+            text = f'{recording.game}\n{recording.date:%d %b %Y · %H:%M}\n{timecode(recording.duration)}  ·  {recording.kind}'
+            if query not in text.casefold():
+                continue
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, recording)
+            item.setToolTip(str(recording.manifest))
+            self.library.addItem(item)
+            if recording.key == previous:
+                selected = item
+        self.library.blockSignals(False)
+        if selected:
+            self.library.setCurrentItem(selected)
+        elif self.library.count() and self.recording is None:
+            self.library.setCurrentRow(0)
+
+    def add_folder(self):
+        path = QFileDialog.getExistingDirectory(self, 'Select Steam recording folder')
+        if path:
+            self.extra = list(dict.fromkeys([*self.extra, path]))
+            self.save_settings()
+            self.scan()
+
+    def edit_path(self):
+        return self.state_dir / (
+            'edit-' + hashlib.sha256(self.recording.key.encode()).hexdigest()[:24] + '.json'
+        )
+
+    def open_item(self, item, previous=None):
+        if item is None:
+            return
+        recording = item.data(Qt.ItemDataRole.UserRole)
+        if self.recording is recording:
+            return
+        if self.timeline.transforming:
+            self.timeline.finish_transform(False)
+        self.save_edit()
+        self.save_timer.stop()
+        self.seek_timer.stop()
+        self.generation += 1
+        generation = self.generation
+        self.loading_source = False
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.playlist = None
+        self.preview_mode = None
+        self.windows = {}
+        self.preparing = set()
+        self.current_window = None
+        self.window_offset = 0
+        self.window_end = 0
+        self.playback_request += 1
+        self.switching = False
+        self.recording = recording
+        self.history, self.future, self.edit = [], [], None
+        self.hide_frame()
+        self.timeline.active = -1
+        self.timeline.target = ('move', -1)
+        self.timeline.drag = None
+        self.timeline.sections = []
+        self.timeline.markers = []
+        self.timeline.setEnabled(False)
+        self.cuts_list.clear()
+        self.video.canvas.set_zoom(1)
+        self.before = None
+        self.scope.clear()
+        self.scope.addItem('Entire recording')
+        self.adjust_panel.setEnabled(False)
+        self.refresh_adjustments()
+        self.default_name()
+        self.game_title.setText(recording.game)
+        self.game_title.setToolTip(recording.game)
+        self.meta.clear()
+        self.notice.setText('Reading video details…')
+        self.notice.show()
+        self.set_busy_controls()
+
+        def ready(fps):
+            if generation != self.generation:
+                return
+            self.fps = fps if fps > 0 else 60
+            self.timeline.frame = 1 / self.fps
+            self.timeline.setEnabled(True)
+            self.edit = Edit(recording.duration)
+            try:
+                saved = json.loads(self.edit_path().read_text(encoding='utf-8'))
+                if abs(saved.get('source_offset', -1) - recording.source_offset) < 0.05:
+                    self.edit = Edit.from_dict(recording.duration, saved)
+            except (OSError, ValueError, TypeError):
+                pass
+            self.timeline.duration = max(0.001, recording.duration)
+            self.timeline.zoom = 1
+            self.timeline.offset = 0
+            self.timeline.markers = [m for m in recording.markers if m[0] <= recording.duration]
+            self.timeline.position = 0
+            self.adjust_panel.setEnabled(True)
+            self.set_selection(0, recording.duration)
+            self.audio_tracks.blockSignals(True)
+            self.audio_tracks.clear()
+            for idx, track in enumerate(t for t in recording.tracks if t.kind == 'audio'):
+                self.audio_tracks.addItem(f'Track {idx + 1} · {track.codec}', idx)
+            self.audio_tracks.addItem('No audio', -1)
+            self.audio_tracks.setCurrentIndex(0)
+            self.audio_tracks.blockSignals(False)
+            self.make_playlist()
+            self.update_edit()
+            self.overview.update()
+            self.clock.setText(f'00:00:00.000 / {timecode(recording.duration)}')
+            self.meta.setText(
+                f'{recording.date:%d %b %Y · %H:%M}    /    {recording.video.height}p   ≈{self.fps:.0f} fps'
+            )
+            self.meta.setToolTip(
+                f'{recording.video.width} × {recording.video.height}  ·  {recording.video.codec}  ·  {recording.size / 1e9:.2f} GB  ·  {len(recording.video.segments):,} fragments  ·  App {recording.appid}'
+            )
+            notice = ' '.join(recording.warnings)
+            if recording.manifest.stat().st_mtime > __import__('time').time() - 90:
+                notice += ' Recording may be active. Stop the game before exporting.'
+            self.notice.setText(notice)
+            self.notice.setVisible(bool(notice))
+            self.set_busy_controls()
+
+        self.start_job(lambda _: inspect_recording(recording), ready)
+
+    def make_playlist(self):
+        self.playlist = Playlist(
+            self.recording,
+            Path(self.temp.name) / f'playback-{self.generation}-{self.audio_tracks.currentData()}',
+            self.audio_tracks.currentData() if self.audio_tracks.currentData() is not None else 0,
+        )
+        self.windows = {}
+        self.preparing = set()
+        self.desired_window = None
+        self.current_window = None
+        self.window_offset = 0
+        self.window_end = 0
+        self.request_window(0, False)
+
+    def change_audio(self):
+        if not self.recording or not self.playlist or self.runner:
+            return
+        position = self.source_position()
+        self.player.pause()
+        self.make_playlist()
+        self.request_window(position, False)
+        self.settings_changed()
+
+    def media_status(self, status):
+        if status == QMediaPlayer.MediaStatus.LoadedMedia and self.loading_source:
+            self.player.setPosition(round(max(0, self.pending_position - self.window_offset) * 1000))
+            self.player.setPlaybackRate(self.speed.currentData())
+            if self.load_playing:
+                self.player.play()
+            else:
+                self.player.pause()
+        elif (
+            status == QMediaPlayer.MediaStatus.EndOfMedia
+            and self.recording
+            and self.window_end < self.recording.duration - 0.1
+        ):
+            self.request_window(self.window_end - 0.01, True, force_block=int(self.window_end // 60))
+
+    def first_frame(self, frame):
+        if self.edit and frame.isValid() and frame.startTime() >= 0:
+            self.show_colors(self.window_offset + frame.startTime() / 1e6)
+        if self.loading_source and frame.isValid():
+            self.loading_source = False
+            self.switching = False
+            if not self.load_playing:
+                self.player.pause()
+                self.player.setPosition(round((self.pending_position - self.window_offset) * 1000))
+            self.position_changed(self.player.position())
+
+    def source_position(self):
+        return self.window_offset + self.player.position() / 1000
+
+    def window_dir(self):
+        return self.playlist.path.parent / 'windows'
+
+    def request_window(self, position, playing=False, force_block=None, prefetch=False):
+        if not self.playlist:
+            return
+        position = max(0, min(self.recording.duration - 0.001, position))
+        block = int(position // 60) if force_block is None else force_block
+        if not prefetch:
+            self.playback_request += 1
+            request = self.playback_request
+            self.player.pause()
+            self.switching = True
+            self.desired_window = (block, position, playing, request)
+        generation = self.generation
+        playlist = self.playlist
+        directory = self.window_dir()
+
+        def deliver(window):
+            if generation != self.generation or self.playlist is not playlist:
+                return
+            self.preparing.discard(block)
+            self.windows[block] = window
+            desired = getattr(self, 'desired_window', None)
+            if desired and desired[0] == block:
+                _, pos, play, request = desired
+                if request == self.playback_request:
+                    self.load_window(window, pos, play)
+                    self.desired_window = None
+            # Keep current and neighboring windows; memory/disk use is bounded.
+            for key in list(self.windows):
+                current = self.current_window.block if self.current_window else block
+                if abs(key - current) > 1 and key != block:
+                    path = self.windows.pop(key).path
+                    try:
+                        path.unlink(missing_ok=True)
+                    except PermissionError:
+                        # Windows may still have the previous source open. Retry at shutdown.
+                        pass
+
+        if block in self.windows:
+            deliver(self.windows[block])
+            return
+        if block in self.preparing:
+            return
+        self.preparing.add(block)
+        if not prefetch:
+            self.statusBar().showMessage('Preparing a small, lossless playback window…')
+
+        def fail(message):
+            if generation != self.generation:
+                return
+            self.preparing.discard(block)
+            self.switching = False
+            self.statusBar().showMessage('Playback preparation failed: ' + message)
+
+        self.start_job(lambda _: prepare_playback_window(playlist, block * 60, directory), deliver, fail)
+
+    def load_window(self, window, position, playing):
+        self.current_window = window
+        self.window_offset = window.start
+        self.window_end = window.end
+        self.pending_position = position
+        self.load_playing = playing
+        self.loading_source = True
+        self.player.setSource(QUrl.fromLocalFile(str(window.path)))
+        self.statusBar().showMessage('Ready')
+
+    def set_source_position(self, seconds, playing=None):
+        if not self.playlist:
+            return
+        seconds = max(0, min(self.recording.duration - 0.001, seconds))
+        if playing is None:
+            playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        if (
+            self.current_window
+            and self.current_window.start <= seconds < self.current_window.end
+            and (
+                seconds < self.current_window.end - 0.1
+                or self.current_window.end >= self.recording.duration - 0.05
+            )
+        ):
+            self.desired_window = None
+            self.switching = False
+            if self.loading_source:
+                self.pending_position = seconds
+                self.load_playing = playing
+                return
+            self.player.setPosition(round((seconds - self.window_offset) * 1000))
+            if playing:
+                self.player.play()
+            else:
+                self.player.pause()
+        else:
+            self.request_window(seconds, playing)
+
+    def toggle_play(self):
+        if not self.playlist or self.switching:
+            return
+        self.preview_mode = None
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def seek_to(self, seconds):
+        if not self.playlist:
+            return
+        self.preview_mode = None
+        self.seek_target = max(0, min(self.recording.duration - 0.001, seconds))
+        self.timeline.position = self.seek_target
+        self.clock.setText(f'{timecode(self.seek_target, True)} / {timecode(self.recording.duration)}')
+        self.timeline.update()
+        # Throttle scrubbing inside an indexed window. Debounce distant jumps so
+        # a single swipe across hours of footage doesn't queue dozens of remuxes.
+        local = (
+            self.current_window
+            and self.current_window.start <= self.seek_target < self.current_window.end - 0.1
+        )
+        if not (local and self.timeline.drag == 'seek' and self.seek_timer.isActive()):
+            self.seek_timer.start()
+
+    def flush_seek(self):
+        if self.playlist:
+            self.set_source_position(self.seek_target)
+
+    def seek_by(self, delta):
+        self.jump(self.cursor_time() + delta)
+
+    def step(self, direction):
+        if not self.playlist:
+            return
+        self.player.pause()
+        t = self.cursor_time()
+        frames = self.current_window.frames if self.current_window else ()
+        if not self.switching and not self.seek_timer.isActive():
+            frame = self.video.videoSink().videoFrame()
+            if frame.isValid() and frame.startTime() >= 0:
+                t = self.window_offset + frame.startTime() / 1e6
+        index = bisect_right(frames, t + 0.0006) - 1 + direction
+        if 0 <= index < len(frames):
+            # Aim inside the frame. Qt rounds seeks to milliseconds and may
+            # otherwise present the preceding frame at an overlapping timestamp.
+            end = frames[index + 1] if index + 1 < len(frames) else frames[index] + 1 / self.fps
+            self.jump((frames[index] + end) / 2)
+        else:
+            self.jump(t + direction / self.fps)
+
+    def position_changed(self, ms):
+        if not self.recording:
+            return
+        if self.switching or self.loading_source:
+            return
+        t = self.window_offset + ms / 1000
+        self.clock.setText(f'{timecode(t, True)} / {timecode(self.recording.duration)}')
+        if self.timeline.drag != 'seek' and not self.seek_timer.isActive():
+            self.timeline.position = t
+            self.timeline.update()
+        if self.preview_mode:
+            ranges, index = self.preview_mode
+            _, b = ranges[index]
+            if t >= b - 0.015:
+                if index + 1 < len(ranges):
+                    self.preview_mode = (ranges, index + 1)
+                    self.set_source_position(ranges[index + 1][0], True)
+                else:
+                    self.preview_mode = None
+                    self.player.pause()
+                    self.set_source_position(b, False)
+
+        if (
+            self.current_window
+            and self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        ):
+            next_block = self.current_window.block + 1
+            if next_block * 60 < self.recording.duration and t > next_block * 60 - 18:
+                self.request_window(next_block * 60, True, prefetch=True)
+            if t >= next_block * 60 and next_block in self.windows and not self.switching:
+                self.load_window(self.windows[next_block], t, True)
+
+    def selection_changed(self, a, b):
+        with self.changing():
+            self.set_selection(a, b)
+
+    def set_selection(self, a, b):
+        if not self.timeline.drag:
+            self.timeline.target = ('move', -1)
+        if not self.edit:
+            return
+        a = max(0, min(a, self.edit.duration))
+        b = max(a, min(b, self.edit.duration))
+        self.timeline.selection = a, b
+        self.in_time.setText(timecode(a, True))
+        self.out_time.setText(timecode(b, True))
+        self.selection_length.setText(timecode(b - a, True))
+        self.timeline.update()
+
+    def read_selection(self):
+        if not self.edit or not (self.in_time.isModified() or self.out_time.isModified()):
+            return
+        try:
+            a, b = parse_time(self.in_time.text()), parse_time(self.out_time.text())
+            if max(a, b) > self.edit.duration + 0.001:
+                raise ValueError('Enter a time inside the recording.')
+            if a >= b:
+                if self.sender() == self.in_time:
+                    b = self.edit.duration
+                else:
+                    a = 0
+            if a >= b:
+                raise ValueError('Choose a non-empty selection.')
+            self.selection_changed(a, b)
+        except ValueError as error:
+            self.statusBar().showMessage(str(error))
+            self.selection_changed(*self.timeline.selection)
+
+    def set_boundary(self, which):
+        if not self.edit:
+            return
+        a, b = self.timeline.selection
+        t = self.cursor_time()
+        if which == 'start':
+            a = min(t, self.edit.duration - self.timeline.frame)
+            if a >= b - 0.001:
+                b = self.edit.duration
+        else:
+            b = max(t, self.timeline.frame)
+            if b <= a + 0.001:
+                a = 0
+        self.selection_changed(a, b)
+
+    def cursor_time(self):
+        if self.seek_timer.isActive():
+            return self.seek_target
+        if self.switching:
+            if self.desired_window:
+                return self.desired_window[1]
+            if self.pending_position is not None:
+                return self.pending_position
+        return self.source_position()
+
+    def jump(self, t):
+        self.timeline.reveal(t)
+        self.seek_to(t)
+
+    def jump_highlight(self, position):
+        if not self.playlist:
+            return
+        self.seek_timer.stop()
+        self.preview_mode = None
+        self.player.pause()
+        self.timeline.reveal(position)
+        self.timeline.position = position
+        self.timeline.update()
+        self.set_source_position(position, False)
+
+    def highlight(self, direction):
+        t = self.cursor_time()
+        markers = self.timeline.markers
+        for pos, kind, desc in markers if direction > 0 else reversed(markers):
+            if (pos - t) * direction > 0.002:
+                self.jump_highlight(pos)
+                self.statusBar().showMessage(
+                    f'{kind}  ·  {timecode(pos, True)}' + (f'  ·  {desc}' if desc != kind else '')
+                )
+                return
+        self.statusBar().showMessage('No further highlights in this direction.')
+
+    def request_frame(self, t, x):
+        if not self.edit:
+            return
+        self.frame_x = x
+        self.frame_pending = t
+        if not self.thumb.isVisible():
+            self.thumb.setText(timecode(t, True))
+        self.position_thumb()
+        if not self.frame_job:
+            self.decode_frame()
+
+    def position_thumb(self):
+        self.thumb.adjustSize()
+        point = self.timeline.mapTo(self, QPoint(self.frame_x, 0))
+        left = max(0, min(self.width() - self.thumb.width(), point.x() - self.thumb.width() // 2))
+        self.thumb.move(self.mapToGlobal(QPoint(left, point.y() - self.thumb.height())))
+        self.thumb.raise_()
+        self.thumb.show()
+
+    def decode_frame(self):
+        session, recording, t = self.frame_session, self.recording, self.frame_pending
+        self.frame_pending = None
+        self.frame_job = True
+
+        def display(data):
+            self.frame_job = False
+            if self.frame_session == session:
+                image = QPixmap()
+                if data and image.loadFromData(data):
+                    self.thumb.setPixmap(image)
+                else:
+                    self.thumb.setText(timecode(t, True))
+                self.position_thumb()
+            if self.frame_pending is not None:
+                self.decode_frame()
+
+        self.start_job(lambda _: handle_frame(recording, t), display, lambda _: display(None))
+
+    def hide_frame(self):
+        self.frame_session += 1
+        self.frame_pending = None
+        self.thumb.hide()
+
+    def snapshot(self):
+        return (
+            deepcopy(self.edit),
+            self.timeline.selection,
+            self.timeline.active,
+            self.scope.currentIndex(),
+        )
+
+    def begin_change(self):
+        if self.edit is not None and self.before is None:
+            self.before = self.snapshot()
+
+    def end_change(self):
+        if self.before is None:
+            return
+        before, self.before = self.before, None
+        if before[0] != self.edit or before[1] != self.timeline.selection:
+            self.history = [*self.history[-99:], before]
+            self.future.clear()
+            self.set_busy_controls()
+
+    @contextmanager
+    def changing(self):
+        # A drag can change the selection, edit, and current section together.
+        nested = self.before is not None
+        if not nested:
+            self.begin_change()
+        try:
+            yield
+        finally:
+            if not nested:
+                self.end_change()
+
+    def commit(self, sections, active=None, moved=None):
+        if not self.edit:
+            return
+        with self.changing():
+            self.preview_mode = None
+            self.edit.replace_kept(sections, moved)
+            self.timeline.active = -1
+            if active is not None:
+                for i, (a, b) in enumerate(self.edit.kept()):
+                    if a <= active <= b:
+                        self.timeline.active = i
+                        break
+            self.update_edit()
+
+    def trim_selection(self):
+        if self.edit:
+            self.commit([self.timeline.selection], self.timeline.selection[0])
+
+    def add_selection(self):
+        if self.edit:
+            self.commit([*self.edit.kept(), self.timeline.selection], self.timeline.selection[0])
+
+    def cut_selection(self):
+        if self.edit:
+            with self.changing():
+                self.edit.subtract(self.timeline.selection)
+                self.timeline.active = -1
+                self.preview_mode = None
+                self.update_edit()
+
+    def remove_shortcut(self):
+        if not self.edit:
+            return
+        if not self.timeline.blender:
+            self.cut_selection()
+            return
+        _, idx = self.timeline.target
+        section = 0 <= idx == self.timeline.active < len(self.timeline.sections)
+        bounds = self.timeline.sections[idx] if section else self.timeline.selection
+        message = (
+            f'Remove section {idx + 1} from the edit?'
+            if section
+            else 'Remove selected time from the edit?'
+        )
+        if confirm_removal(self, message):
+            with self.changing():
+                self.selection_changed(*bounds)
+                self.cut_selection()
+
+    def full_recording(self):
+        if (
+            self.edit
+            and QMessageBox.question(
+                self,
+                'Reset edit',
+                'Restore the full recording and discard all cuts?',
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        ):
+            with self.changing():
+                self.selection_changed(0, self.edit.duration)
+                self.trim_selection()
+
+    def restore_snapshot(self, source, destination):
+        if not source or self.before is not None or self.timeline.drag:
+            return
+        destination.append(self.snapshot())
+        self.edit, selection, self.timeline.active, scope = source.pop()
+        self.preview_mode = None
+        self.set_selection(*selection)
+        self.update_edit()
+        self.scope.setCurrentIndex(scope)
+        self.refresh_adjustments()
+
+    def undo(self):
+        self.restore_snapshot(self.history, self.future)
+
+    def redo(self):
+        self.restore_snapshot(self.future, self.history)
+
+    def pick_section(self, index):
+        with self.changing():
+            self.timeline.active = index
+            self.selection_changed(*self.timeline.sections[index])
+            self.timeline.target = 'move', index
+            self.tabs.setCurrentIndex(0)
+            self.cuts_list.setCurrentRow(index)
+            if self.scope.currentIndex() > 0:
+                self.scope.setCurrentIndex(index + 1)
+            self.timeline.update()
+
+    def move_section(self, index, a, b):
+        sections = self.edit.kept()
+        sections[index] = a, b
+        self.commit(sections, a, moved=(index, (a, b)))
+
+    def populate_sections(self):
+        self.cuts_list.clear()
+        if not self.edit:
+            return
+        excluded = self.tabs.currentIndex()
+        sections = self.edit.excluded() if excluded else self.edit.kept()
+        for a, b in sections:
+            item = QListWidgetItem(
+                f'{timecode(a)}  →  {timecode(b)}'
+                if b - a >= 1
+                else f'{timecode(a, True)}  ·  {(b - a) * 1000:.0f} ms'
+            )
+            if not excluded and (a, b) in self.edit.overrides:
+                item.setIcon(icon('settings', '#61dce7'))
+            item.setData(Qt.UserRole, (a, b))
+            item.setToolTip(f'{timecode(a, True)} — {timecode(b, True)}')
+            self.cuts_list.addItem(item)
+        if not excluded:
+            self.cuts_list.setCurrentRow(self.timeline.active)
+        self.section_actions()
+
+    def section_actions(self):
+        valid = self.cuts_list.currentRow() >= 0
+        self.play_section.setEnabled(valid)
+        self.change_section.setEnabled(valid)
+        excluded = self.tabs.currentIndex()
+        self.play_section.setText('Play join' if excluded else 'Preview')
+        self.change_section.setText('Restore' if excluded else 'Remove')
+
+    def pick_list(self, item):
+        a, b = item.data(Qt.UserRole)
+        if not self.tabs.currentIndex():
+            self.pick_section(self.cuts_list.currentRow())
+        else:
+            self.timeline.active = -1
+            self.selection_changed(a, b)
+        self.jump(a)
+
+    def change_list(self):
+        item = self.cuts_list.currentItem()
+        if item:
+            with self.changing():
+                self.selection_changed(*item.data(Qt.UserRole))
+                if self.tabs.currentIndex():
+                    self.add_selection()
+                else:
+                    self.cut_selection()
+
+    def play_list(self):
+        item = self.cuts_list.currentItem()
+        if item:
+            if self.tabs.currentIndex():
+                self.preview_join()
+            else:
+                self.preview_ranges([item.data(Qt.UserRole)])
+
+    def update_edit(self):
+        if not self.edit:
+            return
+        kept = self.edit.kept()
+        self.timeline.sections = kept
+        self.timeline.target = ('move', self.timeline.active)
+        self.timeline.update()
+        self.tabs.setTabText(0, f'Kept  {len(kept)}')
+        self.tabs.setTabText(1, f'Excluded  {len(self.edit.excluded())}')
+        self.populate_sections()
+        self.refresh_scope()
+        duration = self.edit.output_duration
+        self.output_summary.setText(f'{timecode(duration, duration < 1)} kept')
+        self.save_timer.start()
+        self.settings_changed()
+        self.set_busy_controls()
+
+    def preview_ranges(self, ranges):
+        if not self.playlist or not ranges:
+            return
+        self.seek_timer.stop()
+        self.preview_mode = (ranges, 0)
+        self.set_source_position(ranges[0][0], True)
+
+    def preview_selection(self):
+        self.preview_ranges([self.timeline.selection])
+
+    def preview_edit(self):
+        if self.edit:
+            self.preview_ranges(self.edit.kept())
+
+    def preview_join(self, item=None):
+        row = self.cuts_list.currentRow()
+        if not self.edit or row < 0:
+            return
+        a, b = self.edit.excluded()[row]
+        kept = self.edit.kept()
+        ranges = []
+        before = [(x, y) for x, y in kept if y <= a + 0.001]
+        after = [(x, y) for x, y in kept if x >= b - 0.001]
+        if before:
+            ranges.append((max(before[-1][0], before[-1][1] - 2), before[-1][1]))
+        if after:
+            ranges.append((after[0][0], min(after[0][1], after[0][0] + 2)))
+        self.preview_ranges(ranges)
+
+    def toggle_adjust(self, checked):
+        self.adjust_panel.setVisible(checked)
+
+    def refresh_scope(self):
+        local = self.scope.currentIndex() > 0
+        self.scope.blockSignals(True)
+        self.scope.clear()
+        self.scope.addItem('Entire recording')
+        for index, (a, b) in enumerate(self.edit.kept(), 1):
+            self.scope.addItem(f'Section {index}   ·   {timecode(a)}', (a, b))
+        self.scope.setCurrentIndex(self.timeline.active + 1 if local else 0)
+        self.scope.blockSignals(False)
+        self.refresh_adjustments()
+
+    def select_scope(self, index):
+        if index > 0:
+            self.pick_section(index - 1)
+            a, b = self.scope.currentData()
+            if not a <= self.cursor_time() < b:
+                self.jump(a)
+
+    def refresh_adjustments(self):
+        section = self.scope.currentData()
+        local = self.edit.overrides.get(section, {}) if self.edit else {}
+        values = (self.edit.adjustments if self.edit else DEFAULTS) | local
+        for key, w in self.adjustments.items():
+            w.blockSignals(True)
+            w.setValue(values[key])
+            w.blockSignals(False)
+            self.readouts[key].setText(f'{values[key]}%')
+            self.readouts[key].setStyleSheet('color: #61dce7;' if key in local else '')
+        self.reset_image.setText('Use global settings' if section else 'Reset global settings')
+        self.reset_image.setEnabled(bool(local) if section else values != DEFAULTS)
+        self.scope_note.setVisible(bool(section))
+        self.adjust_button.setText(
+            'Image adjustments'
+            + ('  •' if self.edit and (self.edit.adjustments != DEFAULTS or self.edit.overrides) else '')
+        )
+        self.show_colors(self.cursor_time() if self.playlist else 0)
+
+    def show_colors(self, position):
+        values = self.edit.colors_at(position) if self.edit else DEFAULTS
+        colors = tuple(values[key] for key in CHANNELS)
+        if colors != self.display_colors:
+            self.display_colors = colors
+            self.video.adjust(*colors)
+
+    def apply_adjustments(self, key, value):
+        if not self.edit:
+            return
+        with self.changing():
+            section = self.scope.currentData()
+            if section:
+                local = self.edit.overrides.setdefault(section, {})
+                local[key] = value
+            else:
+                self.edit.adjustments[key] = value
+            self.refresh_adjustments()
+            if self.mode.currentIndex() == 0:
+                self.estimate.setText(CRF_HINT)
+            self.save_timer.start()
+
+    def reset_adjustments(self):
+        if not self.edit:
+            return
+        with self.changing():
+            section = self.scope.currentData()
+            if section:
+                self.edit.overrides.pop(section, None)
+            else:
+                self.edit.adjustments = DEFAULTS.copy()
+            self.refresh_adjustments()
+            if self.mode.currentIndex() == 0:
+                self.estimate.setText(CRF_HINT)
+            self.save_timer.start()
+
+    def export_settings(self):
+        overrides = []
+        if self.edit:
+            for a, b in self.edit.overrides:
+                colors = self.edit.colors_at(a)
+                overrides.append((a, b, *(colors[k] for k in CHANNELS)))
+        values = self.edit.adjustments if self.edit else DEFAULTS
+        return ExportSettings(
+            height=self.resolution.currentData(),
+            crf=self.quality.currentData(),
+            bitrate_mbps=self.bitrate.value() if self.mode.currentIndex() == 1 else 0,
+            limit_mb=self.limit.value() if self.mode.currentIndex() == 2 else 0,
+            preset=self.preset.currentData(),
+            overrides=tuple(overrides),
+            **{k.lower(): value for k, value in values.items()},
+        )
+
+    def apply_profile(self, index):
+        profile = PROFILES.get(self.profile.itemText(index))
+        if not profile:
+            return
+        height, crf, rate, preset = profile
+        for w, value in [
+            (self.resolution, height),
+            (self.quality, crf),
+            (self.mode, int(bool(rate))),
+            (self.preset, preset),
+        ]:
+            w.blockSignals(True)
+            w.setCurrentIndex(w.findData(value))
+            w.blockSignals(False)
+        if rate:
+            self.bitrate.setValue(rate)
+        self.settings_changed()
+
+    def settings_changed(self, *args):
+        mode = self.mode.currentIndex()
+        self.form.setRowVisible(self.quality, mode == 0)
+        self.form.setRowVisible(self.bitrate_row, mode == 1)
+        self.form.setRowVisible(self.limit, mode == 2)
+        settings = self.export_settings()
+        for title, (height, crf, mbps, preset) in PROFILES.items():
+            if (
+                not settings.limit_mb
+                and settings.height == height
+                and settings.preset == preset
+                and settings.bitrate_mbps == mbps
+                and (mode or settings.crf == crf)
+            ):
+                self.profile.setCurrentText(title)
+                break
+        else:
+            self.profile.setCurrentText('Custom')
+        self.valid_budget = True
+        if mode and self.edit:
+            audio = self.audio_tracks.currentData() != -1
+            duration = self.edit.output_duration
+            try:
+                plan = settings.budget(duration, audio, len(self.edit.kept()))
+                approx = plan.estimate_mb(duration, audio)
+                if mode == 2:
+                    sound = f' + {plan.audio_kbps} kb/s audio' if audio else ''
+                    text = f'≈ {approx:,.2f} MB · Two passes\n{plan.bitrate_mbps:.2f} Mb/s video{sound}.'
+                else:
+                    text = f'About {approx:,.2f} MB. Actual size varies with motion.'
+            except MediaError as error:
+                text = str(error)
+                self.valid_budget = False
+        elif mode == 2:
+            text = 'Select footage to calculate a video bitrate for this limit.'
+        elif mode == 1:
+            text = 'Enter a video bitrate in Mb/s.'
+        else:
+            text = CRF_HINT
+        self.estimate.setText(text)
+        self.estimate.setStyleSheet('' if self.valid_budget else 'color: #ffc66a;')
+        self.set_busy_controls()
+        self.save_settings()
+
+    def configure_controls(self, blender, right_select):
+        self.timeline.configure(blender, right_select)
+        self.config.update(blender=blender, right_select=right_select)
+        self.save_settings()
+
+    def restore_settings(self):
+        self.timeline.configure(
+            self.config.get('blender', False), self.config.get('right_select', False)
+        )
+        for name, widget in self.choices.items():
+            widget.blockSignals(True)
+            value = self.config.get(name, widget.currentIndex())
+            if isinstance(value, int):
+                widget.setCurrentIndex(max(0, min(widget.count() - 1, value)))
+            widget.blockSignals(False)
+        self.bitrate.blockSignals(True)
+        self.bitrate.setValue(self.config.get('bitrate', 12))
+        self.bitrate.blockSignals(False)
+        self.limit.blockSignals(True)
+        self.limit.setValue(self.config.get('limit_mb', 20))
+        self.limit.blockSignals(False)
+        default = Path(QStandardPaths.writableLocation(QStandardPaths.MoviesLocation))
+        folder = self.config.get('output_folder', str(default if default.is_dir() else Path.home()))
+        self.destination.setText(folder)
+        self.settings_changed()
+
+    def browse_output(self):
+        path = QFileDialog.getExistingDirectory(self, 'Export folder', self.destination.text())
+        if path:
+            self.destination.setText(path)
+            self.remember_folder()
+
+    def remember_folder(self):
+        folder = Path(self.destination.text()).expanduser()
+        if self.destination.text() and folder.is_dir():
+            self.config['output_folder'] = str(folder.absolute())
+            self.save_settings()
+
+    def default_name(self):
+        safe = ''.join(c if c.isalnum() or c in ' .-_' else '_' for c in self.recording.game).strip(' .')
+        stem = f'{safe or self.recording.appid} - {self.recording.date:%Y-%m-%d %H-%M-%S}'
+        folder = Path(self.destination.text()).expanduser()
+        name = f'{stem}.mp4'
+        n = 2
+        while (folder / name).exists():
+            name = f'{stem} ({n}).mp4'
+            n += 1
+        self.filename.setText(name)
+        self.filename.setCursorPosition(0)
+
+    def save_settings(self):
+        self.config.update({name: w.currentIndex() for name, w in self.choices.items()})
+        self.config.update(bitrate=self.bitrate.value(), limit_mb=self.limit.value(), folders=self.extra)
+        self.write_json(self.config_path, self.config)
+
+    def save_edit(self):
+        if not self.recording or not self.edit:
+            return
+        self.write_json(
+            self.edit_path(), dict(self.edit.to_dict(), source_offset=self.recording.source_offset)
+        )
+
+    def write_json(self, path, data):
+        try:
+            temp = path.with_suffix('.tmp')
+            temp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+            temp.replace(path)
+        except OSError as error:
+            self.statusBar().showMessage(f'Could not save settings: {error}')
+
+    def set_busy_controls(self):
+        ready = self.playlist is not None
+        busy = self.runner is not None
+        self.undo_button.setEnabled(bool(self.history))
+        self.redo_button.setEnabled(bool(self.future))
+        self.prev_marker.setEnabled(bool(self.timeline.markers))
+        self.next_marker.setEnabled(bool(self.timeline.markers))
+        self.source_button.setEnabled(bool(self.recording))
+        self.terminal.setEnabled(bool(self.recording))
+        self.export_button.setEnabled(
+            ready
+            and not busy
+            and self.valid_budget
+            and self.edit is not None
+            and self.edit.output_duration > 0.01
+        )
+        self.quality_button.setEnabled(ready and not busy and self.valid_budget)
+        self.audio_tracks.setEnabled(ready and not busy)
+        self.cancel_button.setVisible(busy)
+        self.progress.setVisible(busy)
+
+    def begin_task(self, text):
+        self.runner = Runner()
+        self.progress.setValue(0)
+        self.task_label.setText(text)
+        self.set_busy_controls()
+        return self.runner
+
+    def end_task(self):
+        self.runner = None
+        self.set_busy_controls()
+
+    def cancel_task(self):
+        if self.runner:
+            self.runner.cancel()
+            self.task_label.setText('Cancelling…')
+
+    def preview_quality(self):
+        if not self.playlist or self.runner or not self.valid_budget:
+            return
+        self.player.pause()
+        self.timeline.setFocus()
+        playlist = self.playlist
+        position = self.cursor_time()
+        duration = self.edit.output_duration
+        settings = self.export_settings().budget(duration, playlist.has_audio, len(self.edit.kept()))
+        directory = Path(tempfile.mkdtemp(prefix='preview-', dir=self.temp.name))
+        dialog = QualityDialog(self)
+        runner = self.begin_task('Preparing preview…')
+
+        def dismissed():
+            if self.runner is runner:
+                runner.cancel()
+            else:
+                shutil.rmtree(directory, ignore_errors=True)
+                dialog.deleteLater()
+            self.quality_button.setFocus()
+
+        dialog.finished.connect(dismissed)
+        dialog.showFullScreen()
+
+        def encode(_):
+            paths = quality_sample(runner, playlist, position, settings, directory)
+            estimate = ''
+            if not settings.bitrate_mbps and duration:
+                sample = paths[2]
+                metadata = ffprobe(['-show_entries', 'format=duration', str(sample)])
+                seconds = float(metadata['format']['duration'])
+                if seconds > 0:
+                    mb = sample.stat().st_size * duration / seconds / 1e6
+                    estimate = f'≈ {mb:,.2f} MB if this sample is typical'
+            return paths, estimate
+
+        def complete(result):
+            self.end_task()
+            if runner.cancelled.is_set():
+                self.task_label.clear()
+                dismissed()
+                return
+            paths, estimate = result
+            self.task_label.clear()
+            if estimate:
+                self.estimate.setText(estimate + '. Use File size limit for a hard cap.')
+            dialog.ready(*paths, estimate)
+
+        def fail(message):
+            self.end_task()
+            self.task_label.clear()
+            if dialog.isVisible():
+                dialog.reject()
+            else:
+                dismissed()
+            if message != 'Cancelled':
+                self.show_error(message)
+
+        self.start_job(encode, complete, fail)
+
+    def export(self):
+        if not self.playlist or self.runner or not self.valid_budget or not self.edit.kept():
+            return
+        folder = Path(self.destination.text()).expanduser()
+        if not self.destination.text() or not folder.is_dir():
+            self.show_error('Choose an existing export folder.')
+            return
+        name = self.filename.text().strip()
+        if name in ('', '.', '..') or Path(name).name != name or any(c in name for c in '<>:"/\\|?*'):
+            self.show_error('Enter a filename without a path or special characters.')
+            return
+        if not name.lower().endswith('.mp4'):
+            name += '.mp4'
+        self.filename.setText(name)
+        target = folder.absolute() / name
+        if target.exists():
+            self.show_error('That file already exists. Choose a new name.')
+            return
+        self.remember_folder()
+        self.player.pause()
+        runner = self.begin_task('Exporting kept regions. You can continue browsing.')
+        playlist = self.playlist
+        ranges = self.edit.kept()
+        settings = self.export_settings()
+
+        def complete(result):
+            self.end_task()
+            if self.filename.text() == result.name and self.destination.text() == str(result.parent):
+                self.default_name()
+            self.task_label.setText(f'Saved {result.stat().st_size / 1e6:,.2f} MB · {result.name}')
+            self.statusBar().showMessage('Export complete: ' + str(result))
+            box = QMessageBox(self)
+            box.setWindowTitle('Export complete')
+            box.setText('Your edited MP4 is ready.')
+            box.setInformativeText(str(result))
+            open_button = box.addButton('Play video', QMessageBox.ButtonRole.ActionRole)
+            folder_button = box.addButton('Open folder', QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.exec()
+            if box.clickedButton() == open_button:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(result)))
+            elif box.clickedButton() == folder_button:
+                open_folder(result.parent)
+
+        def fail(message):
+            self.end_task()
+            self.task_label.setText(message)
+            self.show_error(message) if message != 'Cancelled' else None
+
+        job = self.start_job(
+            lambda progress: export_video(runner, playlist, ranges, target, settings, progress),
+            complete,
+            fail,
+        )
+        job.signals.progress.connect(lambda p: self.progress.setValue(round(p * 1000)))
+
+    def open_source(self):
+        if self.recording and not open_folder(self.recording.manifest.parent):
+            self.show_error('Could not launch the file manager.')
+
+    def open_in_terminal(self):
+        if self.recording and not open_terminal(self.recording.manifest.parent):
+            self.show_error('Could not launch a terminal.')
+
+    def show_error(self, message):
+        QMessageBox.warning(self, 'Steam Recording Studio', message)
+
+    def help(self):
+        dialog = ShortcutDialog(self.bindings, getattr(self, 'scan_errors', []), self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def closeEvent(self, event):
+        self.hide_frame()
+        self.save_timer.stop()
+        self.save_edit()
+        self.save_settings()
+        self.player.stop()
+        self.player.setSource(QUrl())
+        if self.runner:
+            self.runner.cancel()
+        if not self.pool.waitForDone(5000):
+            event.ignore()
+            QTimer.singleShot(500, self.close)
+            return
+        self.temp.cleanup()
+        event.accept()

@@ -1,0 +1,328 @@
+"""Native playback at fit, with a shared zoomable canvas for inspection and comparison."""
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QShortcut, QWindow
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QStackedLayout,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class Canvas(QWidget):
+    zoomChanged = Signal(float)
+    splitChanged = Signal(int)
+    speedStep = Signal(int)
+
+    def __init__(self, source=None, encoded=None):
+        super().__init__()
+        self.image = source if source is not None else QImage()
+        self.encoded = encoded
+        self.split = 50
+        self.zoom = 1
+        self.pan = QPointF()
+        self.origin = None
+        self.dividing = False
+        self.table = None
+        self.setMouseTracking(True)
+        self.setMinimumSize(250, 140)
+        self.setToolTip('Wheel to zoom · Drag to pan · Double-click to fit')
+
+    def fit_scale(self):
+        return min(
+            self.width() / max(1, self.image.width()), self.height() / max(1, self.image.height())
+        )
+
+    def bounds(self):
+        size = self.image.size().toSizeF() * (self.fit_scale() * self.zoom)
+        dx, dy = max(0, (size.width() - self.width()) / 2), max(0, (size.height() - self.height()) / 2)
+        self.pan = QPointF(max(-dx, min(dx, self.pan.x())), max(-dy, min(dy, self.pan.y())))
+        rect = QRectF(QPointF(), size)
+        rect.moveCenter(QRectF(self.rect()).center() + self.pan)
+        return rect
+
+    def set_zoom(self, value, anchor=None):
+        old = self.zoom
+        minimum = min(1.0, 1 / self.fit_scale()) if self.encoded is not None else 1.0
+        self.zoom = max(minimum, min(16.0, value))
+        delta = (anchor or QRectF(self.rect()).center()) - QRectF(self.rect()).center()
+        self.pan = (self.pan - delta) * (self.zoom / old) + delta
+        if self.zoom == 1:
+            self.pan = QPointF()
+        self.zoomChanged.emit(self.zoom)
+        self.update()
+
+    def wheelEvent(self, e):
+        inc = 1 if e.angleDelta().y() > 0 else -1
+        if e.modifiers() & Qt.ControlModifier and self.encoded is None:
+            self.speedStep.emit(inc)
+        else:
+            self.set_zoom(self.zoom * (1.25**inc), e.position())
+        e.accept()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.set_zoom(1)
+
+    def mousePressEvent(self, e):
+        if e.button() in (Qt.LeftButton, Qt.MiddleButton):
+            self.origin = e.position()
+            self.dividing = (
+                e.button() == Qt.LeftButton
+                and self.encoded is not None
+                and abs(self.width() * self.split / 100 - self.origin.x()) < 12
+            )
+
+    def mouseMoveEvent(self, e):
+        if self.origin is None:
+            near = (
+                self.encoded is not None and abs(self.width() * self.split / 100 - e.position().x()) < 12
+            )
+            self.setCursor(
+                Qt.SplitHCursor if near else Qt.OpenHandCursor if self.zoom > 1 else Qt.ArrowCursor
+            )
+        elif self.dividing:
+            self.splitChanged.emit(round(e.position().x() * 100 / self.width()))
+        else:
+            self.setCursor(Qt.ClosedHandCursor)
+            self.pan += e.position() - self.origin
+            self.origin = e.position()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        self.origin = None
+        self.unsetCursor()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), Qt.black)
+        if self.image.isNull():
+            return
+        dest = self.bounds()
+        p.setRenderHint(QPainter.SmoothPixmapTransform, dest.width() < self.image.width())
+        if self.table:
+            # Apply the lookup table only to visible pixels, even at 16× zoom.
+            visible = dest.intersected(QRectF(self.rect())).toAlignedRect()
+            buf = QImage(visible.size(), QImage.Format_RGB32)
+            q = QPainter(buf)
+            q.setRenderHint(QPainter.SmoothPixmapTransform)
+            q.drawImage(dest.translated(-visible.topLeft()), self.image)
+            q.end()
+            buf.bits()[:] = bytes(buf.constBits()).translate(self.table)
+            p.drawImage(visible.topLeft(), buf)
+        else:
+            p.drawImage(dest, self.image)
+        if self.encoded is not None:
+            x = round(self.width() * self.split / 100)
+            p.setClipRect(x, 0, self.width() - x, self.height())
+            p.setRenderHint(QPainter.SmoothPixmapTransform, dest.width() < self.encoded.width())
+            p.drawImage(dest, self.encoded)
+            p.setClipping(False)
+            if 0 < self.split < 100:
+                p.fillRect(x - 1, 0, 2, self.height(), QColor('#61dce7'))
+
+
+class Viewer(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.stack = QStackedLayout(self)
+        self.native = QVideoWidget()
+        self.native.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.canvas = Canvas()
+        self.stack.addWidget(self.native)
+        self.stack.addWidget(self.canvas)
+        self.canvas.zoomChanged.connect(self.sync)
+        self.videoSink().videoFrameChanged.connect(self.frame)
+        self.native.installEventFilter(self)
+        # Native video surfaces may receive the wheel before their parent widget.
+        for child in self.native.findChildren(QWindow):
+            child.installEventFilter(self)
+        self.native.setToolTip('Wheel to zoom · Ctrl+wheel for playback speed')
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def videoSink(self):
+        return self.native.videoSink()
+
+    def eventFilter(self, obj, e):
+        if e.type() == e.Type.Wheel:
+            self.canvas.wheelEvent(e)
+            return True
+        return super().eventFilter(obj, e)
+
+    def frame(self, frame):
+        if self.stack.currentWidget() == self.canvas:
+            self.canvas.image = frame.toImage()
+            self.canvas.update()
+
+    def sync(self):
+        if self.canvas.zoom > 1 or self.canvas.table:
+            self.stack.setCurrentWidget(self.canvas)
+            self.frame(self.videoSink().videoFrame())
+        else:
+            self.stack.setCurrentWidget(self.native)
+
+    def adjust(self, brightness, contrast, gamma):
+        self.canvas.table = None
+        if (brightness, contrast, gamma) != (0, 100, 100):
+
+            def channel(i):
+                value = (i / 255 - 0.5) * contrast / 100 + 0.5 + brightness / 100
+                return int(255 * min(1, max(0, value)) ** (100 / gamma))
+
+            self.canvas.table = bytes(channel(i) for i in range(256))
+        self.sync()
+
+
+class QualityDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle('Compare export quality')
+        self.resize(1060, min(820, self.screen().availableGeometry().height() - 80))
+        self.setWindowModality(Qt.WindowModal)
+        self.player = None
+        self.setMinimumSize(480, 340)
+        self.outer = QVBoxLayout(self)
+        self.loading = QWidget()
+        box = QVBoxLayout(self.loading)
+        box.setAlignment(Qt.AlignCenter)
+        title = QLabel('Preparing quality preview')
+        title.setObjectName('title')
+        box.addWidget(title)
+        box.addWidget(QLabel('Encoding a temporary sample near the playhead…'))
+        progress = QProgressBar()
+        progress.setRange(0, 0)
+        progress.setTextVisible(False)
+        progress.setFixedHeight(6)
+        box.addSpacing(10)
+        box.addWidget(progress)
+        box.addSpacing(12)
+        cancel = QPushButton('Cancel   ·   Esc')
+        cancel.clicked.connect(self.reject)
+        box.addWidget(cancel)
+        self.loading.setFixedWidth(420)
+        self.outer.addWidget(self.loading, 0, Qt.AlignCenter)
+        self.fullscreen = QPushButton(self)
+        self.fullscreen.hide()
+        self.fullscreen.clicked.connect(self.toggle_fullscreen)
+        QShortcut(QKeySequence('F11'), self, activated=self.toggle_fullscreen)
+        self.fullscreen.setText('Windowed   F11')
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+            self.fullscreen.setText('Fullscreen   F11')
+        else:
+            self.showFullScreen()
+            self.fullscreen.setText('Windowed   F11')
+
+    def ready(self, source, encoded, video, estimate=''):
+        fullscreen = self.isFullScreen()
+        self.loading.hide()
+        self.loading.deleteLater()
+        layout = self.outer
+        self.canvas = Canvas(QImage(str(source)), QImage(str(encoded)))
+        slider = QSlider(Qt.Horizontal)
+        slider.setRange(0, 100)
+        slider.setValue(50)
+        slider.setAccessibleName('Original versus exported frame')
+        slider.valueChanged.connect(self.compare)
+        self.canvas.splitChanged.connect(slider.setValue)
+        bar = QHBoxLayout()
+        a, b = self.canvas.image, self.canvas.encoded
+        bar.addWidget(QLabel(f'Original   {a.width()} × {a.height()}'))
+        bar.addWidget(slider, 1)
+        bar.addWidget(QLabel(f'Export   {b.width()} × {b.height()}'))
+        self.slider = slider
+        layout.addLayout(bar)
+        self.stack = QStackedLayout()
+        self.stack.addWidget(self.canvas)
+        layout.addLayout(self.stack, 1)
+        self.toolbar = QWidget()
+        toolbar = QHBoxLayout(self.toolbar)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        instructions = QLabel('Drag the divider to compare · Wheel to zoom · Drag to pan')
+        instructions.setWordWrap(True)
+        toolbar.addWidget(instructions, 1)
+        for title, action in [
+            ('1:1 source', lambda: self.canvas.set_zoom(1 / self.canvas.fit_scale())),
+            ('Fit', lambda: self.canvas.set_zoom(1)),
+        ]:
+            button = QPushButton(title)
+            button.clicked.connect(action)
+            toolbar.addWidget(button)
+        layout.addWidget(self.toolbar)
+        self.player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self)
+        self.player.setAudioOutput(self.audio)
+        self.audio.setVolume(0.6)
+        self.video = QVideoWidget()
+        self.video.setMinimumHeight(140)
+        self.video.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.player.setVideoOutput(self.video)
+        self.player.setSource(QUrl.fromLocalFile(str(video)))
+        self.stack.addWidget(self.video)
+        bottom = QHBoxLayout()
+        self.play = QPushButton('Play encoded sample')
+        self.play.clicked.connect(self.toggle_sample)
+        self.player.playbackStateChanged.connect(self.playback_changed)
+        bottom.addWidget(self.play)
+        self.still = QPushButton('Compare frames')
+        self.still.clicked.connect(self.show_comparison)
+        self.still.setEnabled(False)
+        bottom.addWidget(self.still)
+        bottom.addStretch()
+        if estimate:
+            note = QLabel(estimate)
+            note.setWordWrap(True)
+            layout.addWidget(note, 0, Qt.AlignLeft)
+        bottom.addWidget(self.fullscreen)
+        self.fullscreen.show()
+        close = QPushButton('Close')
+        close.clicked.connect(self.accept)
+        bottom.addWidget(close)
+        layout.addLayout(bottom)
+        if fullscreen:
+            self.showFullScreen()
+
+    def toggle_sample(self):
+        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            self.player.pause()
+            return
+        self.stack.setCurrentWidget(self.video)
+        self.still.setEnabled(True)
+        self.slider.setEnabled(False)
+        self.toolbar.setEnabled(False)
+        self.player.play()
+
+    def playback_changed(self, state):
+        if state == QMediaPlayer.PlaybackState.StoppedState:
+            self.show_comparison()
+        self.play.setText(
+            'Pause sample' if state == QMediaPlayer.PlaybackState.PlayingState else 'Play encoded sample'
+        )
+
+    def show_comparison(self):
+        self.player.stop()
+        self.stack.setCurrentWidget(self.canvas)
+        self.still.setEnabled(False)
+        self.slider.setEnabled(True)
+        self.toolbar.setEnabled(True)
+
+    def compare(self, amount):
+        self.canvas.split = amount
+        self.canvas.update()
+
+    def done(self, result):
+        if self.player is not None:
+            self.player.stop()
+            self.player.setSource(QUrl())
+        super().done(result)

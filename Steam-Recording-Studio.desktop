@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Steam Recording Studio
+Comment=Play, trim, preview and export Steam background recordings
+Exec=python3 -c "import os,sys; p=os.path.join(os.path.dirname(sys.argv[1]),'run.sh'); os.execl(p,p)" %k
+Icon=video-x-generic
+Terminal=false
+Categories=AudioVideo;Video;Qt;
+Keywords=Steam;recording;clip;trim;export;
+StartupNotify=true

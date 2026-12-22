@@ -1,0 +1,114 @@
+name: Build installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check release tag
+        if: github.event_name == 'push'
+        run: |
+          version=$(python -c 'from steam_saver import __version__; print(__version__)')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis desktop-file-utils libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libpulse0
+          python -m pip install PySide6==6.10.2 pyinstaller==6.19.0 Pillow
+      - name: Test editor with the optional media tools
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "from steam_saver.runtime import install_tools; import threading; install_tools(lambda n: None, threading.Event())"
+          export PATH="$(python -c 'from steam_saver.runtime import tools_dir; print(tools_dir())'):$PATH"
+          python -m steam_saver --check
+          python -m unittest discover -s tests -v
+          python tests/smoke_ui.py
+      - name: Build and verify Linux installer
+        run: |
+          python packaging/build.py linux
+          bash dist/*.run
+          desktop-file-validate "$HOME/.local/share/applications/steam-recording-studio.desktop"
+          "$HOME/.local/share/steam-recording-studio/app/steam-recording-studio" --check
+          bash dist/*.run --uninstall
+          test ! -d "$HOME/.local/share/steam-recording-studio/app"
+      - name: Build Windows installer
+        run: python packaging/build.py windows
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum *.exe *.run > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers
+          path: dist
+      - name: Test installed Windows runtime, playback, export and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installer = (Get-Item dist/*.exe).FullName
+          $root = "$env:LOCALAPPDATA\Programs\SteamRecordingStudio"
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Steam Recording Studio.lnk'
+          $python = "$root\app\python.exe"
+          $setup = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -or !(Test-Path $shortcut)) { throw 'Installation failed' }
+          & $python -m steam_saver --version
+          & $python -c "from steam_saver.runtime import install_tools; import threading; install_tools(lambda n: None, threading.Event())"
+          & $python -m steam_saver --check
+          $tools = & $python -c "from steam_saver.runtime import tools_dir; print(tools_dir())"
+          $env:PATH = "$tools;$env:PATH"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & $python -m unittest discover -s tests -v
+          Copy-Item tests/smoke_ui.py $env:RUNNER_TEMP
+          & $python "$env:RUNNER_TEMP\smoke_ui.py"
+          $remove = Start-Process "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -or (Test-Path "$root\app") -or (Test-Path $shortcut) -or (Test-Path $tools)) {
+            throw 'Uninstall failed'
+          }
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers
+          path: dist
+      - name: Publish tested installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
