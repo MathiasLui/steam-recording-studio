@@ -755,6 +755,11 @@ class MainWindow(QMainWindow):
             bar.setTextVisible(False)
             bar.setFixedHeight(8)
             sidebar.addWidget(bar)
+        self.timing = label('', 'clock')
+        self.timing.setWordWrap(True)
+        self.timing.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        sidebar.addWidget(self.timing)
+        self.task_duration = 0
         self.cancel_button = button('Cancel task', self.cancel_task)
         sidebar.addWidget(self.cancel_button)
         self.task_label = label('', 'subtitle')
@@ -2166,6 +2171,7 @@ class MainWindow(QMainWindow):
         self.cancel_button.setVisible(busy)
         self.progress.setVisible(busy)
         self.stage_text.setVisible(busy)
+        self.timing.setVisible(busy and self.task_duration > 0)
         self.total_text.setVisible(busy and self.multiple)
         self.total_bar.setVisible(busy and self.multiple)
         for w in self.destination, self.filename, self.browse_button:
@@ -2173,14 +2179,36 @@ class MainWindow(QMainWindow):
 
     def report_progress(self, value):
         if isinstance(value, tuple):
-            title, ratio = value
+            title, ratio, *written = value
+            if written:
+                self.written = written[0]
             self.stage_text.setText(f'{title}    {ratio:.0%}')
             self.progress.setValue(round(ratio * 1000))
         else:
             self.total_text.setText(f'Overall    {value:.0%}')
             self.total_bar.setValue(round(value * 1000))
+            if self.task_duration:
+                now = time.monotonic()
+                if value == 0 and self.task_fraction > 0:
+                    self.task_started = now
+                    self.written = 0
+                self.task_fraction = value
+                elapsed = now - self.task_started
+                eta = 'Estimating…'
+                if value >= 0.99:
+                    eta = 'Finishing…'
+                elif value > 0.001 and elapsed >= 0.6:
+                    eta = '≈ ' + timecode(max(1, round(elapsed * (1 - value) / value))) + ' left'
+                digits = self.task_duration < 1
+                self.timing.setText(
+                    f'{timecode(self.written, digits)} / {timecode(self.task_duration, digits)} encoded\n{eta}'
+                )
 
-    def begin_task(self, text, multiple=False):
+    def begin_task(self, text, multiple=False, duration=0):
+        self.task_duration = duration
+        self.task_started = time.monotonic()
+        self.task_fraction = 0
+        self.written = 0
         self.multiple = multiple
         self.task_generation = self.generation
         self.report_progress(('Preparing', 0))
@@ -2284,7 +2312,9 @@ class MainWindow(QMainWindow):
         self.remember_folder()
         self.player.pause()
         runner = self.begin_task(
-            'Exporting kept sections…', self.mode.currentIndex() == 2 or len(self.edit.sections) > 1
+            'Exporting kept sections…',
+            self.mode.currentIndex() == 2 or len(self.edit.sections) > 1,
+            self.edit.output_duration,
         )
         playlist = self.playlist
         ranges = self.edit.kept()
@@ -2306,7 +2336,7 @@ class MainWindow(QMainWindow):
             self.show_error(message) if message != 'Cancelled' else None
 
         def render(progress):
-            runner.stage = lambda title, value: progress((title, value))
+            runner.stage = lambda title, value: progress((title, value, runner.written))
             return export_video(runner, playlist, ranges, target, settings, progress)
 
         self.start_job(render, complete, fail, self.report_progress)

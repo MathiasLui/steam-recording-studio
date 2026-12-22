@@ -308,6 +308,8 @@ class Runner:
     def __init__(self):
         self.cancelled = threading.Event()
         self.stage = lambda title, ratio: None
+        self.part_start = 0
+        self.written = 0
         self.part = ''
         self.attempt = ''
 
@@ -397,6 +399,10 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
 
     def report(pass_number, ratio):
         title = f'Pass {pass_number} of 2' if settings.limit_mb else 'Encoding'
+        # A first pass gathers statistics without producing output footage.
+        runner.written = runner.part_start + (
+            0 if settings.limit_mb and pass_number == 1 else duration * ratio
+        )
         runner.stage(runner.attempt + runner.part + title, ratio)
         progress(
             (0.4 * ratio if pass_number == 1 else 0.4 + 0.6 * ratio) if settings.limit_mb else ratio
@@ -432,6 +438,7 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
     parts = []
     done = 0
     for idx, (a, b) in enumerate(ranges):
+        runner.part_start = done
         runner.part = f'{idx + 1}/{len(ranges)} · ' if len(ranges) > 1 else ''
         part = temp / f'part-{idx:05}.mp4'
         local = settings.at(a)
@@ -447,6 +454,7 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
         )
         parts.append(part)
         done += length
+        runner.written = done
     if len(parts) == 1:
         return parts[0]
 

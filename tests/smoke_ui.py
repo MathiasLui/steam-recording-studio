@@ -220,9 +220,11 @@ def exercise(window):
     assert window.limit.value() == 0.9
     window.limit.stepUp()
     assert window.limit.value() == 1
-    window.begin_task('Test', True)
-    window.report_progress(('Pass 2', 0.7))
+    window.begin_task('Test', True, 100)
+    window.task_started -= 10
+    window.report_progress(('Pass 2', 0.7, 70))
     window.report_progress(0.85)
+    assert '00:01:10 / 00:01:40' in window.timing.text() and 'left' in window.timing.text()
     assert window.total_bar.isVisible() and window.total_bar.value() == 850
     assert not window.progress.isTextVisible() and '70%' in window.stage_text.text()
     assert all(not w.isEnabled() for w in [window.destination, window.browse_button, window.filename])
