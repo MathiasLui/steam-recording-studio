@@ -34,16 +34,31 @@ class PauseTests(unittest.TestCase):
         pauses = list(review_pauses(peaks, -35, 0.6, 9.4, kept))
         self.assertEqual(len(pauses), 2)
         a, b = pauses
-        self.assertEqual(a.preview('only'), [(2, 5)])
+        self.assertEqual(a.preview('only'), [(2.5, 4.5)])
         self.assertEqual(a.preview('context'), [(0.5, 6.2)])
-        self.assertEqual(a.preview('cut'), [(0.5, 2), (5, 6.2)])
-        self.assertEqual(b.preview('only'), [(6.2, 8.7)])
-        self.assertEqual(b.preview('cut'), [(5, 6.2)])
+        self.assertEqual(a.preview('cut'), [(0.5, 2.5), (4.5, 6.2)])
+        self.assertEqual(b.preview('only'), [(6.7, 8.2)])
+        self.assertEqual(b.preview('cut'), [(5, 6.7), (8.2, 8.7)])
+
+    def test_short_pauses_and_repeated_removal(self):
+        peaks = [0] * 50 + [8000] * 50 + [0] * 150
+        edit = Edit(5)
+        edit.split(3.2)
+
+        def detect():
+            return list(review_pauses(peaks, -35, 0.6, 5, edit.kept()))
+
+        (pause,) = detect()
+        self.assertEqual(pause.preview('only'), [(2.5, 4.5)])
+        edit.remove_ranges(pause.preview('only'))
+        self.assertEqual(edit.kept(), [(0, 2.5), (4.5, 5)])
+        self.assertFalse(detect())
+        self.assertFalse(list(review_pauses(peaks, -35, 0.6, 5, [(2, 2.9)])))
 
     def test_minimum_after_intersection_and_no_reordered_join(self):
         peaks = [0] * 250
         for kept in [[(0, 0.3), (1, 3), (4.5, 5)], [(2, 3), (0, 2)]]:
-            rows = list(review_pauses(peaks, -35, 0.6, 5, kept))
+            rows = list(review_pauses(peaks, -35, 0.6, 5, kept, padding=0))
             expected = [(1, 3)] if kept[0][0] == 0 else [(0, 2), (2, 3)]
             self.assertEqual([p.preview('only')[0] for p in rows], expected)
             self.assertFalse(any(p.preview('cut') for p in rows))
@@ -433,12 +448,12 @@ class MediaIntegrationTests(unittest.TestCase):
             review_pauses(peaks, automatic_threshold(peaks, kept), 0.6, recording.duration, kept)
         )
         self.assertEqual(len(pauses), 2)
-        for p, (start, end) in zip(pauses, [(1, 3), (4, 5.5)]):
+        for p, (start, end) in zip(pauses, [(1.5, 2.5), (4.5, 5)]):
             # Allow for AAC priming and the 20 ms peak bins.
             self.assertAlmostEqual(p.start, start, delta=0.06)
             self.assertAlmostEqual(p.end, end, delta=0.06)
-        self.assertEqual(pauses[0].right, pauses[1].start)
-        self.assertEqual(pauses[1].left, pauses[0].end)
+        self.assertAlmostEqual(pauses[0].right, pauses[1].start - 0.5)
+        self.assertAlmostEqual(pauses[1].left, pauses[0].end + 0.5)
 
     def test_audio_analysis(self):
         source = self.playlist(self.recording(), 'analysis')

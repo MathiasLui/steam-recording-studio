@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from .runtime import executable, subprocess_flags, tool_environment
 
 BINS = 50
+DEFAULT_PADDING = 0.5
 
 
 def analyze(playlist, cancel):
@@ -93,7 +94,7 @@ class Pause:
         raise ValueError('Unknown preview mode')
 
 
-def review_pauses(peaks, db, minimum, duration, kept):
+def review_pauses(peaks, db, minimum, duration, kept, padding=DEFAULT_PADDING):
     """Treat a split as continuous only if the two parts still play back to back."""
     runs = []
     for a, b in kept:
@@ -111,7 +112,8 @@ def review_pauses(peaks, db, minimum, duration, kept):
         while j < len(runs) and runs[j][0] < b:
             left, right = runs[j]
             start, end = max(a, left), min(b, right)
-            if end - start >= minimum - 1e-8:
+            # Require at least one full analysis bin to remove after padding.
+            if end - start >= max(minimum, 2 * padding + 1 / BINS) - 1e-8:
                 candidates.append((start, end, left, right))
             j += 1
 
@@ -121,7 +123,7 @@ def review_pauses(peaks, db, minimum, duration, kept):
             left = max(left, candidates[i - 1][1])
         if i + 1 < len(candidates):
             right = min(right, candidates[i + 1][0])
-        yield Pause(start, end, max(left, start - 1.5), min(right, end + 1.5))
+        yield Pause(start + padding, end - padding, max(left, start - 1.5), min(right, end + 1.5))
 
 
 def columns(peaks, offset, span, width):

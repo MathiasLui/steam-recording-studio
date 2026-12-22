@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .audio import automatic_threshold, columns, review_pauses
+from .audio import DEFAULT_PADDING, automatic_threshold, columns, review_pauses
 from .edit import timecode
 from .session import fingerprint
 from .widgets import tool
@@ -88,9 +88,14 @@ class SilenceDialog(QDialog):
         self.auto = automatic_threshold(w.timeline.peaks, w.edit.kept())
         form.addRow('Detect', self.mode)
         self.threshold, self.minimum = QDoubleSpinBox(), QDoubleSpinBox()
+        self.padding = QDoubleSpinBox()
+        self.padding.setToolTip(
+            'Keep this much quiet audio before and after the cut. Set to zero for a tight cut.'
+        )
         for spin, title, low, high, step, default, suffix in [
             (self.threshold, 'Peak below', -85, -5, 1, -40, ' dB'),
             (self.minimum, 'Minimum silence', 0.1, 120, 0.1, 0.6, ' s'),
+            (self.padding, 'Keep on each side', 0, 10, 0.1, DEFAULT_PADDING, ' s'),
         ]:
             spin.setRange(low, high)
             spin.setDecimals(1)
@@ -158,7 +163,7 @@ class SilenceDialog(QDialog):
         self.results.itemSelectionChanged.connect(
             lambda: self.selected.setEnabled(bool(self.results.selectedItems()))
         )
-        self.feedback = QLabel('Changes apply immediately. Use Ctrl+Z to undo.')
+        self.feedback = QLabel('Short pauses stay intact. Changes apply immediately. Ctrl+Z to undo.')
         self.feedback.setWordWrap(True)
         layout.addWidget(self.feedback)
         done = QPushButton('Done')
@@ -169,7 +174,7 @@ class SilenceDialog(QDialog):
         layout.addLayout(row)
         self.debounce = QTimer(self, singleShot=True, interval=180)
         self.debounce.timeout.connect(self.refresh)
-        for spin in self.threshold, self.minimum:
+        for spin in self.threshold, self.minimum, self.padding:
             spin.valueChanged.connect(self.schedule)
         self.mode.currentIndexChanged.connect(self.choose)
         self.choose()
@@ -222,6 +227,7 @@ class SilenceDialog(QDialog):
                 self.minimum.value(),
                 w.edit.duration,
                 w.edit.kept(),
+                self.padding.value(),
             )
         )
         for pause in pauses:
@@ -232,7 +238,11 @@ class SilenceDialog(QDialog):
             item.setData(Qt.UserRole, pause)
             self.results.addItem(item)
         total = sum(p.end - p.start for p in pauses)
-        self.summary.setText(f'{len(pauses)} pauses   ·   {total:.2f} s of source audio')
+        self.summary.setText(f'{len(pauses)} cuts   ·   {total:.2f} s to remove')
+        if not pauses and self.padding.value():
+            self.summary.setText(
+                f'No cuts   ·   Need more than {2 * self.padding.value():g} s for both sides'
+            )
         self.selected.setEnabled(False)
         self.all.setEnabled(bool(pauses))
         self.undo.setEnabled(bool(w.history))
@@ -277,7 +287,7 @@ class SilenceDialog(QDialog):
         if self.play_mode == 'cut':
             label = 'Preview cut · before' if t < p.start else 'Preview cut · after'
         elif not self.play_mode:
-            label = 'Gold marks the pause'
+            label = 'Gold marks the cut'
         elif t < p.start:
             label = 'Before pause'
         elif t < p.end:
@@ -325,7 +335,7 @@ class SilenceDialog(QDialog):
             elif pause.right == pause.end:
                 self.join.setToolTip('Only the audio before this pause will remain.')
             else:
-                self.join.setToolTip('Skip this pause to hear the join without changing your edit')
+                self.join.setToolTip('Skip the gold interval and hear the join with your padding')
             w = self.parent()
             w.jump_highlight(pause.start)
             self.render(w.video.videoSink().videoFrame())
