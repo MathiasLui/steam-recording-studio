@@ -180,6 +180,8 @@ QT_QPA_PLATFORM=offscreen python tests/smoke_ui.py
 
 The tests generate their own footage in temporary directories. The GUI smoke test exercises playback, section editing, undo and redo, image adjustments, portrait keyframes, silence review, restoring sessions, fullscreen comparison and an actual capped export. Webhook tests use simulated responses. Qt Multimedia may require access to a desktop audio service even with muted playback.
 
+To try the FFmpeg setup dialog from a source checkout, run `python tests/try_download.py`. It hides existing tools for this test alone. Choosing **Download and install** downloads the real package, verifies both executables and removes the temporary files. You can also cancel at the prompt.
+
 When reporting an issue, include the operating system, Python, PySide6 and FFmpeg versions, and the steps to reproduce it. Review logs and screenshots for private paths or account identifiers before sharing them.
 
 ## Build and release
