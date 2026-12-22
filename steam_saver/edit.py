@@ -287,7 +287,7 @@ class Edit:
             s = Section(**data)
             if not (
                 0 <= s.start < s.end <= duration + 0.001
-                and 0.125 <= s.speed <= 8
+                and 0.1 <= s.speed <= 8
                 and s.sound in ('preserve', 'pitch', 'mute')
                 and isinstance(s.name, str)
             ):

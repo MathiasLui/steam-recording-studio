@@ -99,6 +99,19 @@ def exercise(window):
     window.preview_mode = (window.edit.kept(), 1)
     assert window.audio.volume() == 0 and window.player.playbackRate() == 0.5
     window.preview_mode = None
+    window.set_source_position(32.3, False)
+    yield lambda: abs(window.source_position() - 32.3) < 0.07
+    assert window.player.playbackRate() == 0.5 and window.speed.currentData() == 0.5
+    window.speed.step(1)
+    assert window.apply_speed.isVisible() and window.edit.at(32).speed == 0.5
+    window.apply_speed.click()
+    assert window.edit.at(32).speed == 0.75 and not window.apply_speed.isVisible()
+    window.undo()
+    assert window.player.playbackRate() == 0.5
+    window.speed.step(1)
+    window.set_source_position(34.5, False)
+    yield lambda: abs(window.source_position() - 34.5) < 0.07
+    assert window.player.playbackRate() == 1 and not window.apply_speed.isVisible()
     window.undo()
     window.save_edit()
     assert window.edit_path().is_file()

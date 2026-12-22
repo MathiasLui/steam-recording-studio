@@ -18,6 +18,7 @@ from PySide6.QtCore import (
     QObject,
     QPoint,
     QRunnable,
+    QSignalBlocker,
     QStandardPaths,
     Qt,
     QThreadPool,
@@ -381,12 +382,12 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.clip_rate = Choice()
         self.clip_sound = Choice()
-        for value in (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
+        for value in (0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
             self.clip_rate.addItem(f'{value:g}×', value)
         for name, value in [('Keep pitch', 'preserve'), ('Shift pitch', 'pitch'), ('Mute', 'mute')]:
             self.clip_sound.addItem(name, value)
         for combo, tip in [
-            (self.clip_rate, 'Selected section speed in export and Play edit'),
+            (self.clip_rate, 'Section speed for playback and export'),
             (self.clip_sound, 'Selected section audio'),
         ]:
             combo.setToolTip(tip)
@@ -444,7 +445,12 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.clock)
         controls.addStretch()
         self.speed = SpeedBox()
-        self.speed.currentIndexChanged.connect(self.sync_rate)
+        self.rate_owner = None
+        self.temp_speed = None
+        self.apply_speed = tool('check', 'Apply temporary speed to this section', self.commit_speed)
+        self.apply_speed.hide()
+        controls.addWidget(self.apply_speed)
+        self.speed.currentIndexChanged.connect(self.temporary_speed)
         canvas.speedStep.connect(self.speed.step)
         controls.addWidget(self.speed)
         self.volume = QSlider(Qt.Horizontal)
@@ -452,7 +458,7 @@ class MainWindow(QMainWindow):
         self.volume.setValue(70)
         self.volume.setFixedWidth(62)
         self.volume.setToolTip('Volume')
-        self.volume.valueChanged.connect(self.sync_rate)
+        self.volume.valueChanged.connect(lambda _: self.sync_rate())
         controls.addWidget(
             tool('volume', 'Toggle mute', lambda: self.audio.setMuted(not self.audio.isMuted()))
         )
@@ -896,6 +902,8 @@ class MainWindow(QMainWindow):
         self.playback_request += 1
         self.switching = False
         self.recording = recording
+        self.temp_speed = None
+        self.apply_speed.hide()
         self.history, self.future, self.edit = [], [], None
         self.hide_frame()
         self.timeline.active = -1
@@ -1107,7 +1115,7 @@ class MainWindow(QMainWindow):
         if status == QMediaPlayer.MediaStatus.LoadedMedia and self.loading_source:
             self.awaiting_media = False
             self.player.setPosition(round(max(0, self.pending_position - self.window_offset) * 1000))
-            self.sync_rate()
+            self.sync_rate(self.pending_position, force=True)
             if self.load_playing:
                 self.player.play()
             else:
@@ -1290,6 +1298,7 @@ class MainWindow(QMainWindow):
         if self.switching or self.loading_source:
             return
         t = self.window_offset + ms / 1000
+        self.sync_rate(t)
         self.clock.setText(f'{timecode(t, True)} / {timecode(self.recording.duration)}')
         if self.timeline.drag != 'seek' and not self.seek_timer.isActive():
             self.timeline.position = t
@@ -1740,6 +1749,7 @@ class MainWindow(QMainWindow):
         if self.edit and index >= 0 and not self.tabs.currentIndex():
             with self.changing():
                 clip = self.edit.sections[index]
+                self.temp_speed = None
                 clip.speed = self.clip_rate.currentData()
                 clip.sound = self.clip_sound.currentData()
                 self.focus_section(index)
@@ -1775,6 +1785,7 @@ class MainWindow(QMainWindow):
         if not self.edit:
             return
         kept = self.edit.kept()
+        self.sync_rate()
         self.timeline.sections = kept
         self.timeline.set_keys(self.edit.sections if self.edit.portrait else [])
         self.fit_sections.setEnabled(bool(kept))
@@ -1803,20 +1814,60 @@ class MainWindow(QMainWindow):
         self.sync_rate()
         self.crop_panel.sync(self.cursor_time())
 
-    def sync_rate(self):
-        clip = None
-        if self.preview_mode and self.edit:
+    def playback_clip(self, position=None):
+        if not self.edit:
+            return None
+        if self.preview_mode:
             ranges, index = self.preview_mode
-            clip = self.edit.at(ranges[index][0])
-        self.audio.setVolume(0 if clip and clip.sound == 'mute' else self.volume.value() / 100)
+            return self.edit.at(ranges[index][0])
+        return self.edit.at(self.cursor_time() if position is None else position)
+
+    def temporary_speed(self):
+        clip = self.playback_clip()
+        rate = self.speed.currentData()
+        self.temp_speed = rate if rate != (clip.speed if clip else 1) else None
+        self.sync_rate(force=True)
+
+    def commit_speed(self):
+        clip = self.playback_clip()
+        if clip and self.temp_speed is not None and clip.uid == self.rate_owner:
+            with self.changing():
+                clip.speed = self.temp_speed
+                self.temp_speed = None
+                self.update_edit()
+
+    def sync_rate(self, position=None, *, force=False):
+        clip = self.playback_clip(position)
+        owner = clip.uid if clip else None
+        if self.rate_owner != owner:
+            self.temp_speed = None
+            self.rate_owner = owner
+        base = clip.speed if clip else 1
+        if self.temp_speed == base:
+            self.temp_speed = None
+        rate = self.temp_speed or base
+        sound = clip.sound if clip else 'preserve'
+        state = (owner, rate, base, sound, self.volume.value())
+        if not force and getattr(self, 'last_rate_state', None) == state:
+            return
+        self.last_rate_state = state
+        with QSignalBlocker(self.speed):
+            self.speed.setCurrentIndex(self.speed.findData(rate))
+        self.apply_speed.setVisible(bool(clip and self.temp_speed))
+        if clip and self.temp_speed:
+            self.apply_speed.setToolTip(
+                f'Apply {rate:g}× to {self.section_title(self.edit.sections.index(clip))}'
+            )
+        self.audio.setVolume(0 if sound == 'mute' else self.volume.value() / 100)
         if hasattr(self.player, 'setPitchCompensation'):
-            self.player.setPitchCompensation(not clip or clip.sound != 'pitch')
-        self.player.setPlaybackRate(self.speed.currentData() * (clip.speed if clip else 1))
+            self.player.setPitchCompensation(sound != 'pitch')
+        self.player.setPlaybackRate(rate)
 
     def preview_ranges(self, ranges):
         if not self.playlist or not ranges:
             return
         self.seek_timer.stop()
+        self.temp_speed = None
         self.preview_mode = (ranges, 0)
         self.set_source_position(ranges[0][0], True)
 

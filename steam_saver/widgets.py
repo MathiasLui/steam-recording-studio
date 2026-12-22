@@ -6,6 +6,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QComboBox, QPushButton
 
 PATHS = {
+    'check': 'M4 12l5 5L20 6',
     'undo': 'M9 5 3 11l6 6M4 11h10q7 0 7 8',
     'redo': 'M15 5l6 6-6 6m5-6H10q-7 0-7 8',
     'folder': 'M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20',
@@ -63,7 +64,9 @@ class SpeedBox(QComboBox):
         for rate in (0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
             self.addItem(f'{rate:g}×', rate)
         self.setCurrentIndex(4)
-        self.setToolTip('Playback speed · Wheel here or Ctrl+wheel over the video · [ / ] or − / +')
+        self.setToolTip(
+            'Temporary playback speed · Wheel here or Ctrl+wheel over the video · [ / ] or − / +'
+        )
 
     def step(self, direction):
         self.setCurrentIndex(max(0, min(self.count() - 1, self.currentIndex() + direction)))
