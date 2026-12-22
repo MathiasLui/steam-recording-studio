@@ -2,6 +2,7 @@ from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QDrag
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .desktop import open_folder
-from .discord import request
+from .webhook import endpoint_for, request
 
 
 class VideoFile(QLabel):
@@ -61,25 +62,42 @@ class ShareDialog(QDialog):
             button.clicked.connect(fn)
             row.addWidget(button)
         layout.addLayout(row)
-        toggle = QPushButton('Post to a Discord channel…')
-        toggle.setCheckable(True)
+        toggle = QPushButton('Post to Discord or Fluxer…')
+        self.provider = QComboBox()
+        self.provider.addItems(['Discord', 'Fluxer'])
+        self.provider.setCurrentText(
+            getattr(w, 'last_service', getattr(w, 'config', {}).get('platform', 'Discord'))
+        )
         layout.addWidget(toggle)
+        layout.addWidget(self.provider)
+        toggle.setCheckable(True)
         self.help = QLabel(
-            'Optional server webhook. Review checks its destination with Discord. Posting requires confirmation. Channel limits may differ from Nitro.'
+            'Review contacts the webhook server. Check the host before continuing. Posting requires confirmation and is subject to channel limits.'
         )
         self.help.setWordWrap(True)
         layout.addWidget(self.help)
         self.url = QLineEdit()
-        self.url.setPlaceholderText('Discord webhook URL · this session only')
+        self.url.setPlaceholderText('HTTPS webhook URL · this session only')
         self.url.setEchoMode(QLineEdit.Password)
-        self.url.setText(getattr(w, 'webhook', ''))
+        if not hasattr(w, 'webhooks'):
+            w.webhooks = {}
+        self.provider.currentTextChanged.connect(
+            lambda service: self.url.setText(w.webhooks.get(service, ''))
+        )
+        self.url.setText(w.webhooks.get(self.provider.currentText(), ''))
+        self.host = QLabel()
+        self.host.setTextFormat(Qt.PlainText)
+        self.host.setWordWrap(True)
+        self.url.textChanged.connect(self.update_host)
+        self.update_host()
+        layout.addWidget(self.host)
         self.review = QPushButton('Review…')
         self.review.clicked.connect(self.check)
         row = QHBoxLayout()
         row.addWidget(self.url, 1)
         row.addWidget(self.review)
         layout.addLayout(row)
-        for widget in self.help, self.url, self.review:
+        for widget in self.provider, self.help, self.host, self.url, self.review:
             widget.hide()
             toggle.toggled.connect(widget.setVisible)
         self.status = QLabel()
@@ -91,13 +109,20 @@ class ShareDialog(QDialog):
         self.close_button.setDefault(True)
         layout.addWidget(self.close_button)
 
+    def update_host(self):
+        try:
+            host, _ = endpoint_for(self.url.text().strip(), self.provider.currentText())
+            self.host.setText('Host  ·  ' + host)
+        except ValueError:
+            self.host.clear()
+
     def copy(self):
         QApplication.clipboard().setMimeData(self.file.mime())
         self.status.setText('File copied. Paste into a chat that accepts files.')
 
     def pending(self, value):
         self.busy = value
-        for widget in self.review, self.url, self.close_button:
+        for widget in self.provider, self.review, self.url, self.close_button:
             widget.setEnabled(not value)
 
     def reject(self):
@@ -107,7 +132,8 @@ class ShareDialog(QDialog):
     def check(self):
         url = self.url.text().strip()
         w = self.parent()
-        w.webhook = ''
+        service = self.provider.currentText()
+        w.webhooks.pop(service, None)
         self.pending(True)
         self.status.setText('Checking channel…')
 
@@ -116,11 +142,12 @@ class ShareDialog(QDialog):
             self.status.setText(message)
 
         def confirm(destination):
-            w.webhook = url
+            w.last_service = service
+            w.webhooks[service] = url
             box = QMessageBox(self)
-            box.setWindowTitle('Confirm Discord upload')
+            box.setWindowTitle(f'Confirm {service} upload')
             box.setTextFormat(Qt.PlainText)
-            box.setText(f'Post {self.file.path.name} ({self.size}) to Discord?')
+            box.setText(f'Post {self.file.path.name} ({self.size}) to {service}?')
             box.setInformativeText(destination)
             box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
             box.setDefaultButton(QMessageBox.Cancel)
@@ -129,10 +156,10 @@ class ShareDialog(QDialog):
                 return
             self.status.setText('Posting…')
             w.start_job(
-                lambda progress: request(url, self.file.path, self.identity, progress),
-                lambda _: finish('Posted to Discord.'),
+                lambda progress: request(url, self.file.path, self.identity, progress, service=service),
+                lambda _: finish(f'Posted to {service}.'),
                 finish,
                 lambda ratio: self.status.setText(f'Posting… {ratio:.0%}'),
             )
 
-        w.start_job(lambda _: request(url), confirm, finish)
+        w.start_job(lambda _: request(url, service=service), confirm, finish)

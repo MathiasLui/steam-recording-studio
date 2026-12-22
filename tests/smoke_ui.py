@@ -197,6 +197,11 @@ def exercise(window):
     window.mode.setCurrentIndex(2)
     window.limit.setValue(0.1)
     assert not window.export_button.isEnabled()
+    window.platform.setCurrentIndex(1)
+    window.upload_target.activated.emit(1)
+    assert window.limit.value() == 25 and window.upload_target.currentText().startswith('Free')
+    window.platform.setCurrentIndex(0)
+    assert window.upload_target.currentText().startswith('Legacy')
     window.limit.setValue(1)
     window.limit.stepDown()
     assert window.limit.value() == 0.9

@@ -183,6 +183,7 @@ class UploadLimit(QDoubleSpinBox):
         self.setValue(value)
 
 
+FLUXER = {'Free · 25 MB': 25, 'Plutonium · 500 MB': 500}
 DISCORD = {
     'Free · 20 MB': 20,
     'Basic / Classic · 50 MB': 50,
@@ -623,10 +624,14 @@ class MainWindow(QMainWindow):
         rate.addWidget(tool('minus', 'Reduce bitrate', self.bitrate.stepDown))
         rate.addWidget(tool('add', 'Increase bitrate', self.bitrate.stepUp))
         self.form.addRow('Video bitrate', self.bitrate_row)
-        self.discord = choice('Discord', [('Custom', 0), *DISCORD.items()])
-        self.discord.activated.connect(
-            lambda i: self.limit.setValue(self.discord.itemData(i)) if i else self.limit.setFocus()
+        self.platform = choice('Platform', [('Discord', 0), ('Fluxer', 1)])
+        self.platform.setCurrentIndex(int(self.config.get('platform') == 'Fluxer'))
+        self.upload_target = choice('File preset', [])
+        self.upload_target.activated.connect(
+            lambda i: self.limit.setValue(self.upload_target.itemData(i)) if i else self.limit.setFocus()
         )
+        self.platform.currentIndexChanged.connect(self.update_targets)
+        self.update_targets()
         self.limit = UploadLimit()
         self.limit.setRange(0.1, 100000)
         self.limit.setDecimals(2)
@@ -1885,13 +1890,24 @@ class MainWindow(QMainWindow):
             self.bitrate.setValue(rate)
         self.settings_changed()
 
+    def update_targets(self):
+        self.upload_target.clear()
+        self.upload_target.addItem('Custom', 0)
+        choices = FLUXER if self.platform.currentIndex() else DISCORD
+        for title, limit in choices.items():
+            self.upload_target.addItem(title, limit)
+        if hasattr(self, 'limit'):
+            self.config['platform'] = self.platform.currentText()
+            self.settings_changed()
+
     def settings_changed(self, *args):
         mode = self.mode.currentIndex()
         self.form.setRowVisible(self.quality, mode == 0)
         self.form.setRowVisible(self.bitrate_row, mode == 1)
         self.form.setRowVisible(self.limit, mode == 2)
-        self.form.setRowVisible(self.discord, mode == 2)
-        self.discord.setCurrentIndex(max(0, self.discord.findData(self.limit.value())))
+        self.form.setRowVisible(self.platform, mode == 2)
+        self.form.setRowVisible(self.upload_target, mode == 2)
+        self.upload_target.setCurrentIndex(max(0, self.upload_target.findData(self.limit.value())))
         settings = self.export_settings()
         for title, (height, crf, mbps, preset) in PROFILES.items():
             if (
