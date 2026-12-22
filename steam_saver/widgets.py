@@ -6,6 +6,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QComboBox, QPushButton
 
 PATHS = {
+    'diamond': 'M12 2 22 12 12 22 2 12Z',
     'check': 'M4 12l5 5L20 6',
     'undo': 'M9 5 3 11l6 6M4 11h10q7 0 7 8',
     'redo': 'M15 5l6 6-6 6m5-6H10q-7 0-7 8',
@@ -33,9 +34,10 @@ PATHS = {
 
 
 def icon(name, color='#d7e4f4'):
+    fill = color if name == 'diamond' else 'none'
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-        f'<path d="{PATHS[name]}" fill="none" stroke="{color}" stroke-width="2" '
+        f'<path d="{PATHS[name]}" fill="{fill}" stroke="{color}" stroke-width="2" '
         'stroke-linecap="round" stroke-linejoin="round"/></svg>'
     )
     image = QPixmap(40, 40)

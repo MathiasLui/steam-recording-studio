@@ -255,6 +255,7 @@ def exercise(window):
     crop = window.crop_panel
     crop.enabled.click()
     assert window.edit.portrait and window.video.canvas.edit_crop
+    assert crop.key.icon().pixmap(16, 16).toImage().pixelColor(8, 8).name() == '#ffdb42'
     canvas = window.video.canvas
     for point, delta in [
         (canvas.crop_rect().center(), QPoint(30, 0)),
@@ -290,6 +291,7 @@ def exercise(window):
     assert len(window.edit.sections[0].keys) == 2
     crop.move_frame(0.1, 0)
     assert crop.key.text() == 'Update key' and window.edit.sections[0].keys[-1][1] == 0.5
+    assert crop.key.icon().pixmap(16, 16).toImage().pixelColor(8, 8).name() == '#55adff'
     moved = crop.draft
     window.undo()
     assert crop.draft is None and window.redo_button.isEnabled()

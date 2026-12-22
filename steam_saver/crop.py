@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .edit import EASING, portrait_box, timecode
-from .widgets import tool
+from .widgets import icon, tool
 
 
 class CropPanel(QWidget):
@@ -78,7 +78,9 @@ class CropPanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self.previous = tool('left', 'Previous keyframe', lambda: self.navigate(-1))
         self.next = tool('right', 'Next keyframe', lambda: self.navigate(1))
-        self.key = QPushButton('Add key')
+        self.add_icon = icon('diamond', '#ffdb42')
+        self.update_icon = icon('diamond', '#55adff')
+        self.key = QPushButton(self.add_icon, 'Add key')
         self.key.clicked.connect(self.toggle_key)
         for w in self.previous, self.key, self.next:
             row.addWidget(w)
@@ -292,7 +294,11 @@ class CropPanel(QWidget):
                 self.zoom.setValue(round(100 / frame[2]))
             self.readout.setText(f'{1 / frame[2]:.2f}×')
             self.reset.setText('Use global crop' if target else 'Reset global crop')
-            self.key.setText('Update key' if key and self.draft else 'Key saved' if key else 'Add key')
+            updating = key and self.draft
+            self.key.setText('Update key' if updating else 'Key saved' if key else 'Add key')
+            badge = self.update_icon if updating else self.add_icon
+            if self.key.icon().cacheKey() != badge.cacheKey():
+                self.key.setIcon(badge)
             self.key.setEnabled(bool(clip and (not key or self.draft)))
             self.delete.setEnabled(bool(key))
             self.discard.setVisible(bool(self.draft))
