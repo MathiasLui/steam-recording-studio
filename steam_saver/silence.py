@@ -1,5 +1,6 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .audio import silence
+from .audio import automatic_threshold, silence
 from .edit import timecode
 from .widgets import tool
 
@@ -24,7 +25,18 @@ class SilenceDialog(QDialog):
         self.cuts = []
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(f'{w.audio_tracks.currentText()}   ·   Only kept footage is shown'))
-        form = QFormLayout()
+        form = self.form = QFormLayout()
+        self.mode = QComboBox()
+        for title, offset in [
+            ('Only clear pauses', -9),
+            ('Balanced · automatic', 0),
+            ('Include quieter sounds', 7),
+            ('Manual threshold', None),
+        ]:
+            self.mode.addItem(title, offset)
+        self.mode.setCurrentIndex(1)
+        self.auto = automatic_threshold(w.timeline.peaks, w.edit.kept())
+        form.addRow('Detect', self.mode)
         self.threshold, self.minimum = QDoubleSpinBox(), QDoubleSpinBox()
         for spin, title, low, high, step, default, suffix in [
             (self.threshold, 'Peak below', -85, -5, 1, -40, ' dB'),
@@ -37,6 +49,10 @@ class SilenceDialog(QDialog):
             spin.setSuffix(suffix)
             form.addRow(title, spin)
         layout.addLayout(form)
+        self.guide = QLabel()
+        self.guide.setWordWrap(True)
+        self.guide.setObjectName('subtitle')
+        layout.addWidget(self.guide)
         row = QHBoxLayout()
         self.summary = QLabel()
         row.addWidget(self.summary, 1)
@@ -65,7 +81,24 @@ class SilenceDialog(QDialog):
         self.debounce.timeout.connect(self.refresh)
         for spin in self.threshold, self.minimum:
             spin.valueChanged.connect(self.schedule)
+        self.mode.currentIndexChanged.connect(self.choose)
+        self.choose()
+        self.debounce.stop()
         self.refresh()
+
+    def choose(self):
+        value = self.mode.currentData()
+        self.form.setRowVisible(self.threshold, value is None)
+        if value is not None:
+            self.threshold.setValue(self.auto + value)
+            self.guide.setText(
+                'Adjusted to the volume of your kept clips. Choose “Only clear pauses” to protect soft sounds.'
+            )
+        else:
+            self.guide.setText(
+                'A higher threshold treats louder sounds as silence. Review the results before removing them.'
+            )
+        self.schedule()
 
     def schedule(self):
         self.all.setEnabled(False)

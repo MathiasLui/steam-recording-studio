@@ -79,3 +79,19 @@ def columns(peaks, offset, span, width):
         a = int(offset * BINS + x * step)
         b = max(a + 1, int(offset * BINS + (x + 1) * step))
         yield max(0.5, 11 * math.sqrt(max(peaks[a:b], default=0) / 32768))
+
+
+def automatic_threshold(peaks, kept):
+    # Compare quiet and typical loud bins in the selected material. A steady track
+    # should never be classified as silent simply because its overall gain is low.
+    levels = sorted(value for a, b in kept for value in peaks[int(a * BINS) : math.ceil(b * BINS)])
+    if not levels or not levels[-1]:
+        return -70
+
+    def percentile(p):
+        return 20 * math.log10(max(1, levels[int((len(levels) - 1) * p)]) / 32768)
+
+    quiet = percentile(0.1)
+    loud = max(percentile(0.90), percentile(0.99) - 10)
+    gap = max(12, min(32, (loud - quiet) * 0.55))
+    return max(-85, min(-15, round(loud - gap, 1)))

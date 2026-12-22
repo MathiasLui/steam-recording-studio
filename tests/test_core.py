@@ -10,7 +10,7 @@ from datetime import UTC
 from pathlib import Path
 from unittest.mock import patch
 
-from steam_saver.audio import analyze, columns, silence
+from steam_saver.audio import analyze, automatic_threshold, columns, silence
 from steam_saver.discovery import iso_duration, parse_recording, read_vdf
 from steam_saver.edit import Edit, Section, merge_ranges, timecode
 from steam_saver.media import (
@@ -342,6 +342,18 @@ class MediaIntegrationTests(unittest.TestCase):
             export_video(runner, p, [(0, 1)], out, ExportSettings())
         self.assertFalse(out.exists())
         self.assertFalse(list(self.root.glob('.steam-studio-*')))
+
+    def test_adaptive_silence(self):
+        for gain in [1, 10, 100]:
+            peaks = [gain] * 50 + [gain * 200] * 50 + [30000] * 500
+            threshold = automatic_threshold(peaks, [(0, 2)])
+            self.assertEqual(list(silence(peaks, threshold, 0.6, 2)), [(0, 1)])
+            self.assertEqual(
+                list(
+                    silence([gain * 200] * 50, automatic_threshold([gain * 200] * 50, [(0, 1)]), 0.6, 1)
+                ),
+                [],
+            )
 
     def test_audio_analysis(self):
         source = self.playlist(self.recording(), 'analysis')
