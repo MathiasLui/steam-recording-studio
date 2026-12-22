@@ -4,6 +4,7 @@ import math
 import subprocess
 import sys
 from array import array
+from dataclasses import dataclass
 
 from .runtime import executable, subprocess_flags, tool_environment
 
@@ -71,6 +72,56 @@ def silence(peaks, db, minimum, duration):
             if end - start / BINS >= minimum - 1e-8:
                 yield start / BINS, end
             start = None
+
+
+@dataclass(frozen=True)
+class Pause:
+    start: float
+    end: float
+    left: float
+    right: float
+
+    def preview(self, mode):
+        if mode == 'only':
+            return [(self.start, self.end)]
+        if mode == 'context':
+            return [(self.left, self.right)]
+        if mode == 'cut':
+            return [
+                (a, b) for a, b in ((self.left, self.start), (self.end, self.right)) if b - a >= 0.05
+            ]
+        raise ValueError('Unknown preview mode')
+
+
+def review_pauses(peaks, db, minimum, duration, kept):
+    """Treat a split as continuous only if the two parts still play back to back."""
+    runs = []
+    for a, b in kept:
+        if runs and abs(a - runs[-1][1]) < 1e-8:
+            runs[-1] = runs[-1][0], b
+        else:
+            runs.append((a, b))
+    runs.sort()
+    candidates = []
+    index = 0
+    for a, b in silence(peaks, db, minimum, duration):
+        while index < len(runs) and runs[index][1] <= a:
+            index += 1
+        j = index
+        while j < len(runs) and runs[j][0] < b:
+            left, right = runs[j]
+            start, end = max(a, left), min(b, right)
+            if end - start >= minimum - 1e-8:
+                candidates.append((start, end, left, right))
+            j += 1
+
+    # Limit the lead-in and tail to the sound between consecutive pauses.
+    for i, (start, end, left, right) in enumerate(candidates):
+        if i:
+            left = max(left, candidates[i - 1][1])
+        if i + 1 < len(candidates):
+            right = min(right, candidates[i + 1][0])
+        yield Pause(start, end, max(left, start - 1.5), min(right, end + 1.5))
 
 
 def columns(peaks, offset, span, width):

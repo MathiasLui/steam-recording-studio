@@ -10,7 +10,7 @@ from datetime import UTC
 from pathlib import Path
 from unittest.mock import patch
 
-from steam_saver.audio import analyze, automatic_threshold, columns, silence
+from steam_saver.audio import analyze, automatic_threshold, columns, review_pauses, silence
 from steam_saver.discovery import iso_duration, parse_recording, read_vdf
 from steam_saver.edit import Edit, Section, merge_ranges, timecode
 from steam_saver.media import (
@@ -25,6 +25,28 @@ from steam_saver.media import (
     prepare_playback_window,
     quality_sample,
 )
+
+
+class PauseTests(unittest.TestCase):
+    def test_split_and_shared_context(self):
+        peaks = [8000] * 100 + [50] * 150 + [8000] * 60 + [50] * 160
+        kept = [(0, 2.34), (2.34, 8.7)]
+        pauses = list(review_pauses(peaks, -35, 0.6, 9.4, kept))
+        self.assertEqual(len(pauses), 2)
+        a, b = pauses
+        self.assertEqual(a.preview('only'), [(2, 5)])
+        self.assertEqual(a.preview('context'), [(0.5, 6.2)])
+        self.assertEqual(a.preview('cut'), [(0.5, 2), (5, 6.2)])
+        self.assertEqual(b.preview('only'), [(6.2, 8.7)])
+        self.assertEqual(b.preview('cut'), [(5, 6.2)])
+
+    def test_minimum_after_intersection_and_no_reordered_join(self):
+        peaks = [0] * 250
+        for kept in [[(0, 0.3), (1, 3), (4.5, 5)], [(2, 3), (0, 2)]]:
+            rows = list(review_pauses(peaks, -35, 0.6, 5, kept))
+            expected = [(1, 3)] if kept[0][0] == 0 else [(0, 2), (2, 3)]
+            self.assertEqual([p.preview('only')[0] for p in rows], expected)
+            self.assertFalse(any(p.preview('cut') for p in rows))
 
 
 class EditTests(unittest.TestCase):
@@ -365,6 +387,58 @@ class MediaIntegrationTests(unittest.TestCase):
                 ),
                 [],
             )
+
+    def test_detect_pauses_in_decoded_audio(self):
+        folder = self.root / 'quiet'
+        folder.mkdir(exist_ok=True)
+        subprocess.run(
+            [
+                'ffmpeg',
+                '-v',
+                'error',
+                '-y',
+                '-f',
+                'lavfi',
+                '-i',
+                'color=s=160x90:r=20:d=6',
+                '-f',
+                'lavfi',
+                '-i',
+                "aevalsrc='sin(2*PI*440*t)*if(between(t,1,3)+gte(t,4),0.0001,0.3)':s=48000:d=6",
+                '-c:v',
+                'libx264',
+                '-preset',
+                'ultrafast',
+                '-g',
+                '20',
+                '-c:a',
+                'aac',
+                '-f',
+                'dash',
+                '-seg_duration',
+                '1',
+                '-use_timeline',
+                '0',
+                'session.mpd',
+            ],
+            cwd=folder,
+            check=True,
+        )
+        recording = parse_recording(folder / 'session.mpd')
+        inspect_recording(recording)
+        playlist = self.playlist(recording, 'pauses')
+        peaks = analyze(playlist, threading.Event())
+        kept = [(0, 1.25), (1.25, 5.5)]
+        pauses = list(
+            review_pauses(peaks, automatic_threshold(peaks, kept), 0.6, recording.duration, kept)
+        )
+        self.assertEqual(len(pauses), 2)
+        for p, (start, end) in zip(pauses, [(1, 3), (4, 5.5)]):
+            # Allow for AAC priming and the 20 ms peak bins.
+            self.assertAlmostEqual(p.start, start, delta=0.06)
+            self.assertAlmostEqual(p.end, end, delta=0.06)
+        self.assertEqual(pauses[0].right, pauses[1].start)
+        self.assertEqual(pauses[1].left, pauses[0].end)
 
     def test_audio_analysis(self):
         source = self.playlist(self.recording(), 'analysis')
