@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.4.2-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.4.3-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.4.2-linux-x86_64.run
+bash Steam-Recording-Studio-v0.4.3-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -34,7 +34,7 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 
 ## Tested environments
 
-- **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The 0.4.2 checks used generated footage with both the system tools and PySide6 6.10.2 with the downloadable FFmpeg 6.0. They included upgrading the Linux installer from 0.4.1, validating its desktop entry and icon, and uninstalling.
+- **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The release build runs in a Debian Bookworm container with Python 3.13 and PySide6 6.10.2. The 0.4.3 checks used generated footage, including audio with known pauses. The installer checks covered an upgrade from 0.4.2 in a temporary data directory, desktop entry and icon validation, and uninstall.
 - **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. Testing on a Windows desktop with a real Steam library is still needed.
 
 ## Make a clip
@@ -62,7 +62,9 @@ The recording starts fully kept. Press **C** inside a green section to split it 
 
 Choose an audio track and wait for its waveform to appear in the scrub lane. **Silence** lists quiet stretches in kept footage. Start with **Balanced**. It compares quiet and loud parts of the kept audio to suggest a threshold for this recording. Use **Only clear pauses** if soft speech gets picked up, or **Include quieter sounds** to catch more pauses. **Manual threshold** lets you set the cutoff in dB. A higher threshold includes louder sounds. Choose a minimum length and click a result or use the arrows to jump.
 
-The detector measures volume in 20 ms intervals, so quiet speech and background sound can qualify. A continuous pause across a split appears once if the two parts still play back to back in source order. The minimum length applies to the part you keep.
+The detector measures volume in 20 ms intervals, so quiet speech and background sound can qualify. A continuous pause across a split appears once if the two parts still play back to back in source order. The minimum length applies to the detected quiet audio within kept footage.
+
+**Keep on each side** leaves 0.5 seconds of quiet audio on either side of a cut by default. A three-second pause loses only its middle two seconds. Pauses of one second or less stay intact. Set the value to zero to remove the full pause. The listed times, totals and gold region reflect the actual cut.
 
 Gold marks the proposed removal on the waveform. The white line follows playback at source speed.
 
@@ -186,17 +188,8 @@ When reporting an issue, include the operating system, Python, PySide6 and FFmpe
 
 ## Build and release
 
-- For a test build, open **Actions → Build installers → Run workflow**, select a branch and download the **installers** artifact after the checks pass. The workflow file must be on the default branch for manual runs. Manual builds do not publish a release.
-- To publish, set `__version__` in `steam_saver/__init__.py`, commit it and push a matching version tag such as `v0.4.2`. A mismatched tag fails the build. After the Linux and Windows checks pass, the workflow creates a GitHub Release with both installers and SHA-256 checksums.
+From a clean Git checkout on x86-64 Linux with Podman installed, run `bash packaging/release.sh`. Both installers, a source ZIP and SHA-256 checksums go into `dist/`.
 
-For local builds, use a Linux x86-64 build host with Python 3.13, NSIS and the desktop libraries listed in [the workflow](.github/workflows/release.yml). Build Linux packages on the oldest distribution you intend to support. The local build inherits the build host's glibc requirements.
-
-```sh
-python -m pip install PySide6==6.10.2 pyinstaller==6.19.0 Pillow
-python packaging/build.py linux
-python packaging/build.py windows
-```
-
-The installers are written to `dist/`. The Windows build verifies the hashes of the [Python embeddable distribution](https://docs.python.org/3.13/using/windows.html#the-embeddable-package) and the Windows Qt wheels before assembling the app.
+See [Releasing Steam Recording Studio](RELEASING.md) for prerequisites, native builds, the first GitLab push, manual builds, tagged releases and troubleshooting. A GitLab manual pipeline builds artifacts. Pushing a tag matching `__version__` such as `v0.4.3` also publishes the release. The separate GitHub Actions workflow remains available.
 
 See [third-party notices](packaging/notices/Third-party.txt) for bundled libraries. Qt Multimedia ships shared FFmpeg libraries. The optional command-line tools are separate GPLv3 downloads. Review [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html) and the included notices before redistributing binaries.
