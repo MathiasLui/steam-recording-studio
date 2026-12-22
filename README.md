@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.4.0-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.4.1-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.4.0-linux-x86_64.run
+bash Steam-Recording-Studio-v0.4.1-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -34,7 +34,7 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 
 ## Tested environments
 
-- **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The 0.4.0 checks used generated footage with both the system tools and PySide6 6.10.2 with the downloadable FFmpeg 6.0. They included upgrading the Linux installer from 0.3.0, validating its desktop entry and icon, and uninstalling.
+- **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The 0.4.1 checks used generated footage with both the system tools and PySide6 6.10.2 with the downloadable FFmpeg 6.0. They included upgrading the Linux installer from 0.4.0, validating its desktop entry and icon, and uninstalling.
 - **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. Testing on a Windows desktop with a real Steam library is still needed.
 
 ## Make a clip
@@ -60,7 +60,9 @@ The recording starts fully kept. Press **C** inside a green section to split it 
 
 ### Review silence
 
-Choose an audio track and wait for its waveform to appear in the scrub lane. **Silence** lists quiet stretches in kept footage. Start with **Balanced**. It compares quiet and loud parts of the kept audio to suggest a threshold for this recording. Use **Only clear pauses** if soft speech gets picked up, or **Include quieter sounds** to catch more pauses. **Manual threshold** lets you set the cutoff in dB. A higher threshold includes louder sounds. Choose a minimum length and click a result or use the arrows to jump. Select multiple results with Ctrl or Shift and remove the selected stretches, or remove all results. One undo restores every section affected by that operation. Quiet gameplay can be intentional, so check the results before cutting.
+Choose an audio track and wait for its waveform to appear in the scrub lane. **Silence** lists quiet stretches in kept footage. Start with **Balanced**. It compares quiet and loud parts of the kept audio to suggest a threshold for this recording. Use **Only clear pauses** if soft speech gets picked up, or **Include quieter sounds** to catch more pauses. **Manual threshold** lets you set the cutoff in dB. A higher threshold includes louder sounds. Choose a minimum length and click a result or use the arrows to jump.
+
+**Play with context** plays the selected pause at source speed with up to 1.5 seconds on each side inside its section. Press Space to play or stop. **Preview cut** skips the pause so you can hear the join. The video stays visible in the dialog while you review. Select multiple results with Ctrl or Shift and remove the selected stretches, or remove all results. One undo restores every section affected by that operation. Quiet gameplay can be intentional, so check the results before cutting.
 
 ## Fit an upload limit
 
@@ -88,11 +90,13 @@ For a channel you manage, expand **Post to Discord or Fluxer**, choose the servi
 
 Saved URLs use [Windows Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) or the desktop Secret Service via [secret-tool](https://manpages.debian.org/testing/libsecret-tools/secret-tool.1.en.html) on Linux. Only names, service labels and lookup IDs go into `destinations.json`. If the keyring is unavailable, you can still paste a URL for the session.
 
-Check the hostname, especially for self-hosted Fluxer. **Review** contacts that server to retrieve the webhook name and channel ID. Verify the destination, file and size before approving each upload. The exported MP4 stays on disk even if the transfer fails. If the connection drops, check the channel before trying again.
+Check the hostname, especially for self-hosted Fluxer. **Review and post…** contacts that server to retrieve the webhook name and channel ID. Verify the destination, file and size before approving each upload. The exported MP4 stays on disk even if the transfer fails. If the connection drops, check the channel before trying again.
 
 Webhook URLs grant posting access. Keep them out of screenshots and issue reports. See the [Discord webhook reference](https://docs.discord.com/developers/resources/webhook) and [Fluxer HTTP API](https://docs.fluxer.com/http-api/).
 
 ## Picture and preview
+
+Move the pointer over the video and click the bottom-left fullscreen button, or press **F11**. Press **Esc** to return to the editor.
 
 Open **Color** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
 
@@ -101,10 +105,10 @@ Open **Crop** and enable **Vertical 9:16** for a single portrait canvas across t
 ### Animate a crop
 
 1. Place the playhead in a kept section, frame the first shot and click **Add key**. Even with **Entire recording** selected, animation keys belong to the section under the playhead.
-2. Move to another frame, adjust the crop and click **Add key** again. At an existing key, edits stay in preview until you click **Update key**. Moving away or ending framing discards an unapplied change.
-3. Click a yellow diamond in the green track to revisit a key. The motion menu applies from that key to the next. Choose linear motion, ease in, ease out, ease in/out or hold until the next key. Adjacent frames always jump directly.
-4. Shift-click to select a range of keys or Ctrl-click to toggle individual keys. Right-click a diamond to change motion only between selected neighbors or remove selected keys. The minus button removes the current key.
-5. Click **Done framing** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement.
+2. Move to another frame, adjust the crop and click **Add key** again. At an existing key, edits stay in preview until you click **Update key**. Undo and redo work on individual drags. Once you update the key, a single undo restores its previous framing. Moving away or ending framing discards an unapplied change.
+3. Click a yellow diamond in the green track to revisit a key. Drag it to change the timing. Hold Shift while dragging for finer control. Keys stay inside their section and move with it. The motion menu applies from that key to the next. Choose linear motion, ease in, ease out, ease in/out or hold until the next key. Adjacent frames always jump directly.
+4. Shift-click to select a range of keys or Ctrl-click to toggle individual keys. Right-click a diamond to change motion only between selected neighbors or remove selected keys. Drag a selected key to move the group. X or Delete removes selected keys. The minus button removes the key at the playhead.
+5. Click **Done framing** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
 
 **Compare export quality** opens fullscreen and encodes a temporary sample near the playhead. Drag the divider to compare frames, or play the encoded sample. Press **F11** to switch between fullscreen and windowed mode. **Esc** cancels preparation or closes the comparison. Zoom and pan affect only the view.
 
@@ -115,12 +119,14 @@ Press **F1** to search the full list by action or key.
 | Action | Keys or gesture |
 | --- | --- |
 | Play or pause | Space or K |
+| Toggle fullscreen / return to editor | F11 / Esc |
 | Step one frame backward or forward | Q / E |
 | Jump five seconds | Left / Right |
 | Previous or next highlight | Shift+Left / Shift+Right |
 | Change speed | [ / ], − / + or Ctrl+wheel over the video |
 | Set selection start or end | I / O |
-| Keep only, add, remove | Ctrl+K / A / X |
+| Keep only / add | Ctrl+K / A |
+| Delete selected keys or remove selected time | X or Delete |
 | Split at playhead / rename | C / F2 |
 | Extend or merge | Shift+A |
 | Play selection or edit | P / Shift+P |
@@ -171,7 +177,7 @@ When reporting an issue, include the operating system, Python, PySide6 and FFmpe
 ## Build and release
 
 - For a test build, open **Actions → Build installers → Run workflow**, select a branch and download the **installers** artifact after the checks pass. The workflow file must be on the default branch for manual runs. Manual builds do not publish a release.
-- To publish, set `__version__` in `steam_saver/__init__.py`, commit it and push a matching version tag such as `v0.4.0`. A mismatched tag fails the build. After the Linux and Windows checks pass, the workflow creates a GitHub Release with both installers and SHA-256 checksums.
+- To publish, set `__version__` in `steam_saver/__init__.py`, commit it and push a matching version tag such as `v0.4.1`. A mismatched tag fails the build. After the Linux and Windows checks pass, the workflow creates a GitHub Release with both installers and SHA-256 checksums.
 
 For local builds, use a Linux x86-64 build host with Python 3.13, NSIS and the desktop libraries listed in [the workflow](.github/workflows/release.yml). Build Linux packages on the oldest distribution you intend to support. The local build inherits the build host's glibc requirements.
 
