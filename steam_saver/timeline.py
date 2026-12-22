@@ -330,7 +330,7 @@ class Timeline(QWidget):
             b = min(self.high, max(a + minimum, b + self.delta))
         elif self.drag == 'move':
             delta = max(self.low - a, min(self.high - b, self.delta))
-            a, b = a + delta, b + delta
+            a, b = max(self.low, a + delta), min(self.high, b + delta)
         else:
             a, b = sorted((self.anchor, self.time(x)))
             if b - a < 0.001:

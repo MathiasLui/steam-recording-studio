@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 from bisect import bisect_right
 from contextlib import contextmanager
 from copy import deepcopy
@@ -785,8 +786,21 @@ class MainWindow(QMainWindow):
                     'The last recording is missing. Its edits were not applied.'
                 )
                 if self.recording and self.recording.key == last:
+                    self.generation += 1
+                    self.analysis.set()
+                    self.seek_timer.stop()
                     self.player.stop()
+                    self.player.setSource(QUrl())
                     self.playlist = None
+                    self.timeline.peaks = None
+                    self.timeline.sections = []
+                    self.timeline.active = -1
+                    self.timeline.markers = []
+                    self.timeline.setEnabled(False)
+                    self.silence_button.setEnabled(False)
+                    self.history, self.future, self.edit = [], [], None
+                    self.cuts_list.clear()
+                    self.adjust_panel.setEnabled(False)
                     self.set_busy_controls()
                     self.notice.setText('Recording no longer available. Select another recording.')
                     self.notice.show()
@@ -886,7 +900,7 @@ class MainWindow(QMainWindow):
         def ready(data):
             if generation != self.generation:
                 return
-            fps, self.stamp = data
+            fps, self.stamp, modified = data
             self.fps = fps if fps > 0 else 60
             self.timeline.frame = 1 / self.fps
             view = {}
@@ -900,6 +914,11 @@ class MainWindow(QMainWindow):
             except FileNotFoundError:
                 pass
             except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                path = self.edit_path()
+                try:
+                    path.rename(path.with_suffix(f'.unverified-{time.time_ns()}.json'))
+                except OSError:
+                    self.statusBar().showMessage('Could not back up the previous edit.')
                 recording.warnings.append(
                     'Footage changed or the saved edit could not be verified. Opened without cuts.'
                 )
@@ -936,13 +955,30 @@ class MainWindow(QMainWindow):
                 f'{recording.video.width} × {recording.video.height}  ·  {recording.video.codec}  ·  {recording.size / 1e9:.2f} GB  ·  {len(recording.video.segments):,} fragments  ·  App {recording.appid}'
             )
             notice = ' '.join(recording.warnings)
-            if recording.manifest.stat().st_mtime > __import__('time').time() - 90:
+            if modified > time.time() - 90:
                 notice += ' Recording may be active. Stop the game before exporting.'
+            self.notice.setToolTip('')
             self.notice.setText(notice)
             self.notice.setVisible(bool(notice))
             self.set_busy_controls()
 
-        self.start_job(lambda _: (inspect_recording(recording), fingerprint(recording)), ready)
+        def unavailable(message):
+            if generation == self.generation:
+                self.notice.setText(
+                    'Recording unavailable. Refresh the library to check for surviving footage.'
+                )
+                self.notice.setToolTip(message)
+                self.notice.show()
+
+        self.start_job(
+            lambda _: (
+                inspect_recording(recording),
+                fingerprint(recording),
+                recording.manifest.stat().st_mtime,
+            ),
+            ready,
+            unavailable,
+        )
 
     def ask_restore(self, added):
         box = QMessageBox(self)
@@ -1043,6 +1079,7 @@ class MainWindow(QMainWindow):
 
     def media_status(self, status):
         if status == QMediaPlayer.MediaStatus.LoadedMedia and self.loading_source:
+            self.awaiting_media = False
             self.player.setPosition(round(max(0, self.pending_position - self.window_offset) * 1000))
             self.sync_rate()
             if self.load_playing:
@@ -1059,7 +1096,7 @@ class MainWindow(QMainWindow):
     def first_frame(self, frame):
         if self.edit and frame.isValid() and frame.startTime() >= 0:
             self.show_colors(self.window_offset + frame.startTime() / 1e6)
-        if self.loading_source and frame.isValid():
+        if self.loading_source and not self.awaiting_media and frame.isValid():
             self.loading_source = False
             self.switching = False
             if not self.load_playing:
@@ -1120,7 +1157,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Preparing a small, lossless playback window…')
 
         def fail(message):
-            if generation != self.generation:
+            if generation != self.generation or self.playlist is not playlist:
                 return
             self.preparing.discard(block)
             self.switching = False
@@ -1134,6 +1171,8 @@ class MainWindow(QMainWindow):
         self.window_end = window.end
         self.pending_position = position
         self.load_playing = playing
+        # Qt can still deliver a frame from the previous source during setSource.
+        self.awaiting_media = True
         self.loading_source = True
         self.player.setSource(QUrl.fromLocalFile(str(window.path)))
         self.statusBar().showMessage('Ready')
@@ -1239,6 +1278,7 @@ class MainWindow(QMainWindow):
                     self.preview_mode = None
                     self.player.pause()
                     self.set_source_position(b, False)
+                return
 
         if (
             self.current_window
