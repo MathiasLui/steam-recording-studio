@@ -1,0 +1,3 @@
+FROM docker.io/library/python:3.13-slim-bookworm
+COPY prepare-debian.sh /tmp/prepare-debian.sh
+RUN bash /tmp/prepare-debian.sh && rm -rf /var/lib/apt/lists/*

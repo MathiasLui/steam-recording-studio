@@ -1,0 +1,47 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+
+stages: [build, bundle, publish]
+
+.installer:
+  image: python:3.13-slim-bookworm
+  stage: build
+  before_script:
+    - bash packaging/prepare-debian.sh
+
+# Keep each installer in its own artifact archive for GitLab upload limits.
+linux:
+  extends: .installer
+  script:
+    - pulseaudio --start --exit-idle-time=-1
+    - bash packaging/release.sh linux
+  artifacts:
+    paths: ['dist/*-linux-x86_64.run']
+    expire_in: 14 days
+
+windows:
+  extends: .installer
+  script:
+    - bash packaging/release.sh windows
+  artifacts:
+    paths: ['dist/*-windows-x64.exe']
+    expire_in: 14 days
+
+bundle:
+  image: python:3.13-bookworm
+  stage: bundle
+  script:
+    - bash packaging/release.sh bundle
+  artifacts:
+    paths: ['dist/*-source.zip', 'dist/*-SHA256SUMS']
+    expire_in: 14 days
+
+publish:
+  image: python:3.13-slim-bookworm
+  stage: publish
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG'
+  script:
+    - python3 packaging/publish_gitlab.py
