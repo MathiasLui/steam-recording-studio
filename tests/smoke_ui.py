@@ -9,11 +9,12 @@ import traceback
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QModelIndex, QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from steam_saver.share import ShareDialog
 from steam_saver.shortcuts import ShortcutDialog
 from steam_saver.timeline import DRAFT, OUTPUT
 from steam_saver.ui import STYLE, MainWindow
@@ -235,12 +236,20 @@ def exercise(window):
     assert preview.isFullScreen() and preview.loading.isVisible()
     preview.reject()
     yield lambda: window.runner is None
+    window.mode.setCurrentIndex(0)
     window.preview_quality()
     preview = next(d for d in window.findChildren(QualityDialog) if d.isVisible())
     yield lambda: window.runner is None and hasattr(preview, 'canvas') and preview.canvas.isVisible()
     assert preview.isFullScreen(), (preview.windowState(), preview.isVisible(), preview.size())
     preview.toggle_fullscreen()
     assert not preview.isFullScreen()
+    note = next(w for w in preview.findChildren(QLabel) if 'sample is typical' in w.text())
+    for width in (560, 1100):
+        preview.resize(width, 500)
+        yield lambda: True
+        assert note.height() >= note.fontMetrics().height() and note.height() >= note.heightForWidth(
+            note.width()
+        )
     preview.reject()
     timeline.peaks = [8000] * 1000 + [0] * 50 + [8000] * 50 + [0] * 100 + [8000] * 5300
     before = window.edit.kept()
@@ -250,6 +259,55 @@ def exercise(window):
     assert window.edit.kept() == [(10, 20), (21, 22), (24, 45)]
     window.undo()
     assert window.edit.kept() == before
+    window.jump_highlight(30)
+    yield lambda: abs(window.source_position() - 30) < 0.06
+    window.activateWindow()
+    window.timeline.setFocus()
+    yield lambda: window.isActiveWindow()
+    QTest.keyClick(window.timeline, Qt.Key_C)
+    assert len(window.edit.sections) == 2
+    with patch.object(QInputDialog, 'getText', return_value=('Finale', True)):
+        QTest.keyClick(window.timeline, Qt.Key_F2)
+    assert window.edit.sections[1].name == 'Finale'
+    assert window.cuts_list.model().moveRow(QModelIndex(), 1, QModelIndex(), 0)
+    yield lambda: window.edit.manual
+    assert window.edit.sections[0].name == 'Finale'
+    window.selection_changed(2, 5)
+    window.add_selection()
+    assert window.edit.kept()[-1] == (2, 5)
+    window.undo()
+    assert window.edit.sections[0].name == 'Finale' and len(window.edit.sections) == 2
+    window.timeline.set_zoom(2)
+    expected = window.edit.to_dict()
+    window.seen.clear()
+    with patch.object(window, 'ask_restore', return_value=True) as resume:
+        window.scan()
+        yield lambda: resume.called and window.current_window and not window.loading_source
+    assert window.edit.to_dict() == expected
+    assert window.timeline.zoom == 2 and window.timeline.selection == (2, 5)
+    assert abs(window.source_position() - 30) < 0.07
+    assert window.player.playbackState() != window.player.PlaybackState.PlayingState
+    window.selection_changed(25, 27)
+    window.trim_selection()
+    window.mode.setCurrentIndex(2)
+    window.limit.setValue(0.4)
+    output = window.state_dir / window.filename.text()
+    shared = []
+
+    def dismiss_share():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, ShareDialog):
+            shared.append(dialog.file.path)
+            dialog.accept()
+            check.stop()
+
+    check = QTimer()
+    check.timeout.connect(dismiss_share)
+    check.start(50)
+    window.export()
+    assert window.runner and not window.destination.isEnabled()
+    yield lambda: window.runner is None and shared
+    assert shared == [output] and output.exists() and output.stat().st_size < 400000
 
 
 def main():
@@ -280,7 +338,9 @@ def main():
                 if errors:
                     raise AssertionError(errors)
                 if time.monotonic() - start > 55:
-                    raise AssertionError('Timed out waiting for the editor')
+                    raise AssertionError(
+                        f'Timed out at line {ready.__code__.co_firstlineno}, position {window.source_position()}, loading={window.loading_source}, playing={window.player.isPlaying()}'
+                    )
                 if ready():
                     ready = next(actions)
                 return
