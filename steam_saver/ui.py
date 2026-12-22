@@ -1323,6 +1323,7 @@ class MainWindow(QMainWindow):
             return
         self.preview_mode = None
         self.seek_target = max(0, min(self.recording.duration - 0.001, seconds))
+        self.timeline.deselect_distant_keys(self.seek_target)
         self.timeline.position = self.seek_target
         self.clock.setText(f'{timecode(self.seek_target, True)} / {timecode(self.recording.duration)}')
         self.timeline.update()
@@ -1430,6 +1431,7 @@ class MainWindow(QMainWindow):
                     a = 0
             if a >= b:
                 raise ValueError('Choose a non-empty selection.')
+            self.timeline.clear_key_selection()
             self.selection_changed(a, b)
         except ValueError as error:
             self.statusBar().showMessage(str(error))
@@ -1473,6 +1475,7 @@ class MainWindow(QMainWindow):
         self.seek_timer.stop()
         self.preview_mode = None
         self.player.pause()
+        self.timeline.deselect_distant_keys(position)
         self.timeline.reveal(position)
         self.timeline.position = position
         self.timeline.update()

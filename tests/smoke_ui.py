@@ -255,6 +255,24 @@ def exercise(window):
     crop = window.crop_panel
     crop.enabled.click()
     assert window.edit.portrait and window.video.canvas.edit_crop
+    canvas = window.video.canvas
+    for point, delta in [
+        (canvas.crop_rect().center(), QPoint(30, 0)),
+        (canvas.crop_rect().bottomRight(), QPoint(-20, -40)),
+    ]:
+        original = window.edit.crop
+        count = len(window.history)
+        QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+        QTest.mouseMove(canvas, point.toPoint() + delta / 2)
+        QTest.mouseMove(canvas, point.toPoint() + delta)
+        QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, point.toPoint() + delta)
+        changed = window.edit.crop
+        assert changed != original and len(window.history) == count + 1
+        window.undo()
+        assert canvas.crop == original
+        window.redo()
+        assert canvas.crop == changed
+        window.undo()
     crop.toggle_key()
     assert len(window.edit.sections[0].keys) == 1
     window.step(1)
@@ -313,8 +331,12 @@ def exercise(window):
     timeline.set_zoom(1)
     window.split_section()
     assert len(timeline.keys) == 2 and timeline.keys[-1][0] == window.edit.sections[1].uid
+    crop.previous.click()
+    assert timeline.selected_keys == {timeline.keys[0]}
     window.jump_highlight(9.98)
-    assert crop.next.isEnabled()
+    assert crop.next.isEnabled() and not timeline.selected_keys
+    window.delete_selected()
+    assert len(timeline.keys) == 2 and len(window.edit.sections) == 2
     crop.next.click()
     assert window.cursor_time() == 20 and crop.delete.isEnabled()
     crop.next.click()
@@ -340,6 +362,12 @@ def exercise(window):
         assert len(timeline.keys) == 1 and window.edit.kept() == [(10, 45)]
         window.undo()
         assert len(timeline.keys) == 2
+    timeline.selected_keys = set(timeline.keys)
+    QTest.keyClick(timeline, Qt.Key_Delete)
+    QTest.keyClick(timeline, Qt.Key_Delete)
+    assert not timeline.keys and window.edit.kept() == [(10, 45)]
+    window.undo()
+    assert len(timeline.keys) == 2 and timeline.selected_keys == set(timeline.keys)
     crop.editing.click()
     assert not window.video.canvas.edit_crop
     window.preview_quality()

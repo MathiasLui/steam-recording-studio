@@ -98,6 +98,14 @@ class Timeline(QWidget):
         self.selected_keys.clear()
         self.update()
 
+    def deselect_distant_keys(self, position):
+        # A keyboard seek should not leave Delete targeting an off-screen key.
+        # Keep key mode until the user explicitly selects a new range or section.
+        if self.selected_keys and all(abs(t - position) > 1e-6 for _, t in self.selected_keys):
+            self.selected_keys.clear()
+            self.key_anchor = None
+            self.update()
+
     def begin_key_drag(self, key, selected, x):
         self.drag = 'key'
         self.press_x = x
@@ -357,6 +365,8 @@ class Timeline(QWidget):
                     self.key_anchor = key
                 if key in self.selected_keys:
                     self.keyPicked.emit(key, event.modifiers())
+                    if event.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier):
+                        drag_set = self.selected_keys.copy()
                     self.begin_key_drag(key, drag_set, x)
             self.update()
             return

@@ -314,6 +314,11 @@ class Edit:
                 mode not in EASING or not 0 <= a < b <= 1 for mode, a, b in s.curves
             ):
                 raise ValueError('Invalid easing')
+            # Earlier edits could leave a lone key on the exclusive end of a cut.
+            if s.keys and not s.editable_keys:
+                s.crop = s.framing(s.start, None)
+                s.keys.clear()
+                s.curves.clear()
             edit.sections.append(s)
         ordered = sorted(edit.kept())
         if any(b > c for (_, b), (c, _) in itertools.pairwise(ordered)):

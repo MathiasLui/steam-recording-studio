@@ -85,6 +85,17 @@ class EditTests(unittest.TestCase):
         self.assertEqual(edit.sections[0].name, 'First')
         self.assertEqual(Edit.from_dict(100, json.loads(json.dumps(edit.to_dict()))), edit)
 
+    def test_legacy_split_with_only_an_end_key(self):
+        edit = Edit(10)
+        edit.split(5)
+        for section in edit.sections:
+            section.put_key(5, (0.25, 0.6, 0.7))
+        restored = Edit.from_dict(10, edit.to_dict())
+        left, right = restored.sections
+        self.assertEqual(left.crop, (0.25, 0.6, 0.7))
+        self.assertFalse(left.keys)
+        self.assertEqual(right.editable_keys, [(5, 0.25, 0.6, 0.7)])
+
     def test_curves_survive_split_and_reload(self):
         for mode, expected in [
             ('linear', 0.25),
