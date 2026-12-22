@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from steam_saver.share import ShareDialog
 from steam_saver.shortcuts import ShortcutDialog
+from steam_saver.silence import SilenceDialog
 from steam_saver.timeline import DRAFT, OUTPUT
 from steam_saver.ui import STYLE, MainWindow
 from steam_saver.viewer import QualityDialog
@@ -363,6 +364,25 @@ def exercise(window):
     preview.reject()
     timeline.peaks = [8000] * 1000 + [0] * 50 + [8000] * 50 + [0] * 100 + [8000] * 5300
     before = window.edit.kept()
+    review = SilenceDialog(window)
+    review.open()
+    review.results.setCurrentRow(0)
+    review.listen.click()
+    assert window.preview_mode == ([(18.5, 22.5)], 0)
+    yield lambda: window.player.isPlaying() and not review.preview.pixmap().isNull()
+    review.stop_button.click()
+    assert not window.player.isPlaying() and not window.preview_mode
+    review.join.click()
+    assert window.preview_mode == ([(18.5, 20), (21, 22.5)], 0)
+    yield lambda: window.preview_mode and window.preview_mode[1] == 1
+    yield lambda: not window.preview_mode and not window.player.isPlaying()
+    assert window.cursor_time() == 22.5
+    review.results.setCurrentRow(1)
+    review.listen.click()
+    review.reject()
+    assert not window.preview_mode and not window.player.isPlaying()
+    assert window.edit.kept() == before
+    review.deleteLater()
     QTimer.singleShot(30, lambda: QApplication.activeModalWidget().all.click())
     window.review_silence()
     yield lambda: window.silence_button.isEnabled()

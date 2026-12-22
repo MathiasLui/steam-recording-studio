@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         self.future = []
         self.fps = 60
         self._preview_mode = None
+        self.reviewing_silence = False
         self.paused_target = None
         self.pending_position = None
         self.generation = 0
@@ -1124,8 +1125,15 @@ class MainWindow(QMainWindow):
             return
         self.player.pause()
         self.preview_mode = None
+        self.jump_highlight(self.cursor_time())
         dialog = SilenceDialog(self)
-        accepted = dialog.exec()
+        self.reviewing_silence = True
+        self.sync_rate()
+        try:
+            accepted = dialog.exec()
+        finally:
+            self.reviewing_silence = False
+            self.sync_rate()
         cuts = dialog.cuts
         dialog.deleteLater()
         if not accepted or not cuts:
@@ -1921,7 +1929,7 @@ class MainWindow(QMainWindow):
         self.crop_panel.sync(self.cursor_time())
 
     def playback_clip(self, position=None):
-        if not self.edit:
+        if not self.edit or self.reviewing_silence:
             return None
         if self.preview_mode:
             ranges, index = self.preview_mode
