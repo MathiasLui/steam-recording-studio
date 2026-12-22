@@ -90,6 +90,14 @@ def exercise(window):
     yield lambda: window.isFullScreen()
     assert window.pages.currentWidget() is window.video
     check_overlay()
+    rail = window.video.rail
+    assert rail.isVisible() and window.video.hide_timer.interval() == 2000
+    QTest.mouseClick(rail, Qt.LeftButton, pos=QPoint(12 + round(rail.track_width() / 5), 16))
+    yield lambda: abs(window.source_position() - 26) < 0.3
+    assert not window.player.isPlaying()
+    yield lambda: not rail.isVisible()
+    QTest.mouseMove(window.video.native, QPoint(68, 64))
+    yield lambda: rail.isVisible()
     QTest.keyClick(window, Qt.Key_Escape)
     yield lambda: not window.isFullScreen()
     assert window.video_layout.indexOf(window.video) >= 0
@@ -107,6 +115,10 @@ def exercise(window):
     window.selection_changed(31, 34)
     window.cut_selection()
     assert window.edit.kept() == [(25, 31), (34, 40)]
+    items = window.cuts_list
+    QTest.mouseClick(items.viewport(), Qt.MiddleButton, pos=items.visualItemRect(items.item(1)).center())
+    assert 6 < timeline.span < 7 and timeline.offset < 34 and 40 < timeline.offset + timeline.span
+    timeline.fit_range(0, timeline.duration)
     window.undo()
     assert window.edit.kept() == [(25, 40)] and window.redo_button.isEnabled()
     window.redo()

@@ -481,6 +481,12 @@ class MainWindow(QMainWindow):
         self.timeline = Timeline()
         self.timeline.setEnabled(False)
         self.timeline.seek.connect(self.seek_to)
+        self.video.rail.timeline = self.timeline
+        self.video.rail.seek.connect(self.seek_to)
+        self.video.playRequested.connect(self.toggle_play)
+        self.player.playbackStateChanged.connect(
+            lambda _: self.video.transport.setIcon(icon('pause' if self.player.isPlaying() else 'play'))
+        )
         self.timeline.selectionChanged.connect(self.selection_changed)
         self.timeline.sectionSelected.connect(self.pick_section)
         self.timeline.sectionChanged.connect(self.move_section)
@@ -1306,6 +1312,7 @@ class MainWindow(QMainWindow):
         self.seek_target = max(0, min(self.recording.duration - 0.001, seconds))
         self.timeline.deselect_distant_keys(self.seek_target)
         self.timeline.position = self.seek_target
+        self.video.rail.update()
         self.clock.setText(f'{timecode(self.seek_target, True)} / {timecode(self.recording.duration)}')
         self.timeline.update()
         # Throttle scrubbing inside an indexed window. Debounce distant jumps so
@@ -1314,7 +1321,11 @@ class MainWindow(QMainWindow):
             self.current_window
             and self.current_window.start <= self.seek_target < self.current_window.end - 0.1
         )
-        if not (local and self.timeline.drag == 'seek' and self.seek_timer.isActive()):
+        if not (
+            local
+            and (self.timeline.drag == 'seek' or self.video.rail.dragging)
+            and self.seek_timer.isActive()
+        ):
             self.seek_timer.start()
 
     def flush_seek(self):
@@ -1359,6 +1370,7 @@ class MainWindow(QMainWindow):
         self.clock.setText(f'{timecode(t, True)} / {timecode(self.recording.duration)}')
         if self.timeline.drag != 'seek' and not self.seek_timer.isActive():
             self.timeline.position = t
+            self.video.rail.update()
             self.timeline.update()
         if self.preview_mode:
             ranges, index = self.preview_mode
@@ -1459,6 +1471,7 @@ class MainWindow(QMainWindow):
         self.timeline.deselect_distant_keys(position)
         self.timeline.reveal(position)
         self.timeline.position = position
+        self.video.rail.update()
         self.timeline.update()
         self.set_source_position(position, False)
 
@@ -1571,6 +1584,15 @@ class MainWindow(QMainWindow):
                 self.end_change()
 
     def eventFilter(self, obj, event):
+        if (
+            event.type() == QEvent.MouseButtonPress
+            and event.button() == Qt.MiddleButton
+            and obj is self.cuts_list.viewport()
+        ):
+            item = self.cuts_list.itemAt(event.position().toPoint())
+            if item:
+                self.timeline.fit_range(*item.data(Qt.UserRole))
+                return True
         if event.type() in (QEvent.KeyPress, QEvent.KeyRelease) and event.key() == Qt.Key_Shift:
             self.add_button.setText(
                 'Extend section' if event.type() == QEvent.KeyPress else 'Add section'
@@ -1687,6 +1709,7 @@ class MainWindow(QMainWindow):
         self.pick_section(index)
         clip = self.edit.sections[index]
         menu = QMenu(self)
+        zoom = menu.addAction('Zoom to section    Middle click')
         rename = menu.addAction('Rename…    F2')
         merges = {}
         for i, other in enumerate(self.edit.sections):
@@ -1694,7 +1717,9 @@ class MainWindow(QMainWindow):
                 merges[menu.addAction('Merge with ' + self.section_title(i))] = i
         chosen = menu.exec(position)
         menu.deleteLater()
-        if chosen == rename:
+        if chosen == zoom:
+            self.timeline.fit_range(*clip.bounds)
+        elif chosen == rename:
             self.rename_section(index)
         elif chosen in merges:
             self.merge_sections([index, merges[chosen]], *clip.bounds)
@@ -1815,7 +1840,7 @@ class MainWindow(QMainWindow):
             if not excluded and self.edit.sections[i].colors:
                 item.setIcon(icon('settings', '#61dce7'))
             item.setData(Qt.UserRole, (a, b))
-            item.setToolTip(f'{timecode(a, True)} — {timecode(b, True)}')
+            item.setToolTip(f'{timecode(a, True)} — {timecode(b, True)}\nMiddle click to zoom')
             self.cuts_list.addItem(item)
         if not excluded:
             self.cuts_list.setCurrentRow(self.timeline.active)

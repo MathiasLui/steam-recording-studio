@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .edit import portrait_box
+from .edit import portrait_box, timecode
 from .widgets import icon, tool
 
 
@@ -271,8 +271,89 @@ class Canvas(QWidget):
                 p.fillRect(x - 1, 0, 2, self.height(), QColor('#61dce7'))
 
 
+class SeekRail(QWidget):
+    """A full-duration scrubber independent of the editor's viewport and selection."""
+
+    seek = Signal(float)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.timeline = None
+        self.dragging = False
+        self.hover = None
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName('Fullscreen scrubber')
+
+    def fraction(self, x):
+        return min(1, max(0, (x - 12) / max(1, self.track_width())))
+
+    def track_width(self):
+        return self.width() - 34 - self.fontMetrics().horizontalAdvance('00:00:00 / 00:00:00')
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.timeline and self.timeline.isEnabled():
+            self.dragging = True
+            self.last = e.position().x()
+            self.value = self.timeline.position / self.timeline.duration
+            self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        x = e.position().x()
+        self.hover = self.fraction(x)
+        if self.dragging:
+            if e.modifiers() & Qt.ShiftModifier:
+                self.hover = min(
+                    1, max(0, self.value + (x - self.last) / max(1, self.track_width()) / 10)
+                )
+            self.value = self.hover
+            self.last = x
+            self.seek.emit(self.value * self.timeline.duration)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.dragging:
+            self.dragging = False
+            self.update()
+
+    def leaveEvent(self, e):
+        self.hover = None
+        self.update()
+
+    def paintEvent(self, e):
+        t = self.timeline
+        if not t or not t.isEnabled():
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        width = self.track_width()
+        scale = width / t.duration
+        y = self.height() / 2
+        p.fillRect(QRectF(12, y - 2, width, 4), QColor('#526476'))
+        for a, b in t.sections:
+            p.fillRect(QRectF(12 + a * scale, y - 2, (b - a) * scale, 4), QColor('#58dbe3'))
+        for at, kind, _ in t.markers:
+            p.fillRect(
+                QRectF(11 + at * scale, y - 9, 2, 5),
+                QColor('#bd99ff' if kind == 'Screenshot' else '#ffcf6e'),
+            )
+        pos = self.value * t.duration if self.dragging else t.position
+        p.setPen(Qt.NoPen)
+        p.setBrush(Qt.white)
+        p.drawEllipse(QPointF(12 + pos * scale, y), 6, 6)
+        p.setPen(Qt.white)
+        if self.hover is not None:
+            pos = self.hover * t.duration
+            p.drawLine(QPointF(12 + pos * scale, y - 7), QPointF(12 + pos * scale, y + 7))
+        p.drawText(
+            self.rect().adjusted(round(width) + 22, 0, 0, 0),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            f'{timecode(pos)} / {timecode(t.duration)}',
+        )
+
+
 class Viewer(QWidget):
     fullscreenRequested = Signal()
+    playRequested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -291,6 +372,24 @@ class Viewer(QWidget):
             'QPushButton {background:rgba(13,22,32,220);border:1px solid #547182;border-radius:5px;} QPushButton:hover {background:#206575;}'
         )
         self.fullscreen_button.hide()
+        self.fullscreen = False
+        self.navigation = QWidget(self)
+        self.navigation.setObjectName('navigation')
+        self.navigation.setAttribute(Qt.WA_StyledBackground)
+        self.navigation.setStyleSheet(
+            'QWidget#navigation {background:rgba(9,16,24,222);border-radius:6px;}'
+        )
+        bar = QHBoxLayout(self.navigation)
+        bar.setContentsMargins(6, 4, 0, 4)
+        self.transport = tool('play', 'Play or pause', self.playRequested.emit)
+        self.transport.setFocusPolicy(Qt.NoFocus)
+        self.rail = SeekRail(self.navigation)
+        bar.addWidget(self.transport)
+        bar.addWidget(self.rail, 1)
+        self.navigation.hide()
+        for widget in (self.navigation, self.transport, self.rail, self.fullscreen_button):
+            widget.setMouseTracking(True)
+            widget.installEventFilter(self)
         self.hide_timer = QTimer(self, singleShot=True, interval=1000)
         self.hide_timer.timeout.connect(self.hide_overlay)
         self.setMouseTracking(True)
@@ -307,6 +406,9 @@ class Viewer(QWidget):
         return self.native.videoSink()
 
     def set_fullscreen(self, active):
+        self.fullscreen = active
+        self.hide_timer.setInterval(2000 if active else 1000)
+        self.navigation.setVisible(active)
         self.fullscreen_button.setIcon(icon('exit-fullscreen' if active else 'fullscreen'))
         title = 'Exit fullscreen  ·  Esc' if active else 'Fullscreen  ·  F11'
         self.fullscreen_button.setToolTip(title)
@@ -320,7 +422,12 @@ class Viewer(QWidget):
             max(0, self.width() - button.width() - 12), max(0, self.height() - button.height() - 12)
         )
 
+        self.navigation.setGeometry(12, button.y() - 4, max(1, button.x() - 20), button.height() + 8)
+
     def show_overlay(self):
+        if self.fullscreen and self.navigation.isHidden():
+            self.navigation.show()
+            self.navigation.raise_()
         if self.fullscreen_button.isHidden():
             self.fullscreen_button.show()
             self.sync()
@@ -328,9 +435,10 @@ class Viewer(QWidget):
         self.hide_timer.start()
 
     def hide_overlay(self):
-        if self.fullscreen_button.underMouse():
+        if self.rail.dragging or (not self.fullscreen and self.fullscreen_button.underMouse()):
             self.hide_timer.start()
         else:
+            self.navigation.hide()
             self.fullscreen_button.hide()
             self.sync()
 
@@ -343,7 +451,7 @@ class Viewer(QWidget):
         super().leaveEvent(e)
 
     def eventFilter(self, obj, e):
-        if e.type() == e.Type.MouseMove and not e.buttons():
+        if e.type() == e.Type.MouseMove and (self.fullscreen or not e.buttons()):
             self.show_overlay()
         if e.type() == e.Type.Wheel and obj is not self.canvas:
             self.canvas.wheelEvent(e)

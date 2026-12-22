@@ -76,6 +76,9 @@ class Timeline(QWidget):
             return
         a = min(x for x, _ in self.sections)
         b = max(y for _, y in self.sections)
+        self.fit_range(a, b)
+
+    def fit_range(self, a, b):
         span = min(self.duration, max(4 * self.frame, (b - a) * 1.12))
         self.zoom = self.duration / span
         self.offset = max(0, min(self.duration - span, (a + b - span) / 2))
