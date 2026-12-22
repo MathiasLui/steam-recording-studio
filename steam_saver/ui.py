@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 from bisect import bisect_right
 from contextlib import contextmanager
 from copy import deepcopy
@@ -53,6 +54,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from .audio import analyze
 from .crop import CropPanel
 from .desktop import open_folder, open_terminal
 from .discovery import discover
@@ -71,6 +73,7 @@ from .media import (
 )
 from .session import fingerprint, restore
 from .shortcuts import ShortcutDialog, register
+from .silence import SilenceDialog
 from .timeline import GOLD, PURPLE, Overview, Timeline
 from .viewer import QualityDialog, Viewer
 from .widgets import Choice, SpeedBox, icon, tool
@@ -239,6 +242,7 @@ class MainWindow(QMainWindow):
         self.recording = None
         self.edit = None
         self.playlist = None
+        self.analysis = threading.Event()
         self.jobs = set()
         self.runner = None
         self.history = []
@@ -493,7 +497,9 @@ class MainWindow(QMainWindow):
             row.addSpacing(5)
         row.addWidget(self.next_marker)
         row.addStretch()
-        row.addWidget(label('Shift+drag to select', 'subtitle'))
+        self.silence_button = button('Silence…', self.review_silence)
+        self.silence_button.setEnabled(False)
+        row.addWidget(self.silence_button)
         row.addWidget(
             tool('minus', 'Zoom out of timeline', lambda: self.timeline.set_zoom(self.timeline.zoom / 2))
         )
@@ -849,6 +855,9 @@ class MainWindow(QMainWindow):
         self.hide_frame()
         self.timeline.active = -1
         self.timeline.drag = None
+        self.analysis.set()
+        self.timeline.peaks = None
+        self.silence_button.setEnabled(False)
         self.timeline.sections = []
         self.timeline.markers = []
         self.timeline.setEnabled(False)
@@ -960,6 +969,63 @@ class MainWindow(QMainWindow):
         self.window_offset = 0
         self.window_end = 0
         self.request_window(position, False)
+        self.analyze_track()
+
+    def analyze_track(self):
+        self.analysis.set()
+        cancel = self.analysis = threading.Event()
+        playlist = self.playlist
+        self.timeline.peaks = None
+        self.timeline.update()
+        button = self.silence_button
+        button.setEnabled(False)
+        button.setText('Analyzing…' if playlist.has_audio else 'Silence…')
+        button.setToolTip(
+            'Analyzing audio in the background' if playlist.has_audio else 'Select an audio track'
+        )
+        if not playlist.has_audio:
+            return
+
+        def done(peaks):
+            if cancel.is_set() or self.playlist is not playlist:
+                return
+            self.timeline.peaks = peaks
+            self.timeline.update()
+            button.setText('Silence…')
+            button.setEnabled(bool(peaks))
+            button.setToolTip(
+                'Review silent stretches before removing them' if peaks else 'Audio analysis unavailable'
+            )
+
+        self.start_job(lambda _: analyze(playlist, cancel), done, lambda _: done(None))
+
+    def review_silence(self):
+        playlist = self.playlist
+        if not playlist or not self.timeline.peaks:
+            return
+        self.player.pause()
+        self.preview_mode = None
+        dialog = SilenceDialog(self)
+        accepted = dialog.exec()
+        cuts = dialog.cuts
+        dialog.deleteLater()
+        if not accepted or not cuts:
+            return
+        self.silence_button.setEnabled(False)
+        snapshot = deepcopy(self.edit)
+
+        def verified(stamp):
+            if self.playlist is not playlist:
+                return
+            self.silence_button.setEnabled(True)
+            if stamp != self.stamp or snapshot != self.edit:
+                self.show_error('Footage or edits changed. Refresh and review silence again.')
+                return
+            with self.changing():
+                self.edit.remove_ranges(cuts)
+                self.focus_section(-1)
+
+        self.start_job(lambda _: fingerprint(playlist.recording), verified, lambda _: verified(None))
 
     def change_audio(self):
         if not self.recording or not self.playlist or self.runner:
@@ -2143,6 +2209,7 @@ class MainWindow(QMainWindow):
             dialog.deleteLater()
 
     def closeEvent(self, event):
+        self.analysis.set()
         self.hide_frame()
         self.save_timer.stop()
         self.save_edit()

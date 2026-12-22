@@ -242,6 +242,14 @@ def exercise(window):
     preview.toggle_fullscreen()
     assert not preview.isFullScreen()
     preview.reject()
+    timeline.peaks = [8000] * 1000 + [0] * 50 + [8000] * 50 + [0] * 100 + [8000] * 5300
+    before = window.edit.kept()
+    QTimer.singleShot(30, lambda: QApplication.activeModalWidget().all.click())
+    window.review_silence()
+    yield lambda: window.silence_button.isEnabled()
+    assert window.edit.kept() == [(10, 20), (21, 22), (24, 45)]
+    window.undo()
+    assert window.edit.kept() == before
 
 
 def main():

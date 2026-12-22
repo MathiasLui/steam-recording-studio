@@ -3,12 +3,14 @@ import json
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import UTC
 from pathlib import Path
 from unittest.mock import patch
 
+from steam_saver.audio import analyze, columns, silence
 from steam_saver.discovery import iso_duration, parse_recording, read_vdf
 from steam_saver.edit import Edit, Section, merge_ranges, timecode
 from steam_saver.media import (
@@ -319,6 +321,16 @@ class MediaIntegrationTests(unittest.TestCase):
             export_video(runner, p, [(0, 1)], out, ExportSettings())
         self.assertFalse(out.exists())
         self.assertFalse(list(self.root.glob('.steam-studio-*')))
+
+    def test_audio_analysis(self):
+        source = self.playlist(self.recording(), 'analysis')
+        peaks = analyze(source, threading.Event())
+        self.assertAlmostEqual(len(peaks), 200, delta=4)
+        self.assertGreater(max(peaks), 1000)
+        self.assertEqual(list(silence(peaks, -40, 0.5, 4)), [])
+        peaks = [0] * 30 + [5000] * 20 + [1] * 50
+        self.assertEqual(list(silence(peaks, -40, 0.6, 2)), [(0, 0.6), (1, 2)])
+        self.assertEqual(len(list(columns(peaks, 0.25, 1, 400))), 400)
 
     def test_portrait_path_and_sample(self):
         source = self.playlist(self.recording(), 'portrait')

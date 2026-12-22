@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from .audio import columns
 from .edit import timecode
 
 CYAN = '#61dce7'
@@ -39,6 +40,8 @@ class Timeline(QWidget):
         self.setFocusPolicy(Qt.ClickFocus)
         self.duration = 1.0
         self.selection = (0, 1)
+        self.peaks = None
+        self.wave_cache = None
         self.sections = []
         self.names = []
         self.active = -1
@@ -116,7 +119,16 @@ class Timeline(QWidget):
                 p.drawLine(QPointF(tick, 47), QPointF(tick, 54))
             t += step
         p.setPen(QColor('#b6cada'))
-        p.drawText(QRectF(18, 48, width, 23), Qt.AlignCenter, 'SCRUB')
+        if self.peaks and width > 0:
+            cache = (id(self.peaks), self.offset, self.span, width)
+            if cache != self.wave_cache:
+                self.wave_cache = cache
+                self.wave = list(columns(self.peaks, self.offset, self.span, width))
+            p.setPen(QColor('#80c4d2'))
+            for x, h in enumerate(self.wave, 18):
+                p.drawLine(QPointF(x, 59 - h), QPointF(x, 59 + h))
+        else:
+            p.drawText(QRectF(18, 48, width, 23), Qt.AlignCenter, 'SCRUB')
         for i, (a, b) in enumerate(self.sections):
             x = self.x(a)
             size = max(2, self.x(b) - x)
