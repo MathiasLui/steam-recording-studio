@@ -48,6 +48,7 @@ class Timeline(QWidget):
         self.offset = 0
         self.drag = None
         self.frame = 1 / 60
+        self.precision = 1.0
 
     @property
     def span(self):
@@ -228,6 +229,7 @@ class Timeline(QWidget):
             button == Qt.LeftButton
             and event.modifiers() & Qt.ShiftModifier
             and action not in ('start', 'end')
+            and not (47 <= y <= 71 and abs(x - self.x(self.position)) <= 8)
         ):
             self.editStarted.emit()
             self.drag, self.index = 'select', -1
@@ -250,10 +252,14 @@ class Timeline(QWidget):
         elif button == Qt.LeftButton:
             marker = self.marker_at(x, y)
             self.drag = 'seek'
+            self.scrub = self.time(x)
             if marker:
+                self.scrub = marker[0]
                 self.markerClicked.emit(marker[0])
             else:
-                self.seek.emit(self.time(x))
+                if abs(x - self.x(self.position)) <= 8 and 47 <= y <= 71:
+                    self.scrub = self.position
+                self.seek.emit(self.scrub)
         self.setToolTip('')
         self.update()
 
@@ -289,21 +295,21 @@ class Timeline(QWidget):
                     )
                 )
             return
+        step = self.span / max(1, self.width() - 36)
+        if event.modifiers() & Qt.ShiftModifier and self.drag != 'select':
+            step = min(step * 0.5, min(step / 10, self.frame) * self.precision)
+        dt = (x - self.last_x) * step
+        self.last_x = x
         if self.drag == 'pan':
-            step = self.span / max(1, self.width() - 36)
-            self.offset = max(0, min(self.duration - self.span, self.offset - (x - self.last_x) * step))
-            self.last_x = x
+            self.offset = max(0, min(self.duration - self.span, self.offset - dt))
             self.viewChanged.emit()
             self.update()
             return
         if self.drag == 'seek':
-            self.seek.emit(self.time(x))
+            self.scrub = max(0, min(self.duration, self.scrub + dt))
+            self.seek.emit(self.scrub)
             return
-        step = self.span / max(1, self.width() - 36)
-        if event.modifiers() & Qt.ShiftModifier:
-            step = min(step / 10, self.frame)
-        self.delta += (x - self.last_x) * step
-        self.last_x = x
+        self.delta += dt
         a, b = self.original
         minimum = min(self.frame, b - a)
         if self.drag == 'start':
@@ -320,6 +326,7 @@ class Timeline(QWidget):
         self.working = a, b
         if self.index >= 0:
             self.sections[self.index] = self.working
+            self.viewChanged.emit()
         self.selectionChanged.emit(a, b)
         self.show_preview()
         self.update()
@@ -340,11 +347,20 @@ class Timeline(QWidget):
             self.sectionChanged.emit(self.index, *self.working)
         self.drag = None
         self.previewEnded.emit()
+        self.hint.emit('')
         self.unsetCursor()
         self.update()
 
+    def tune(self, event):
+        if event.modifiers() & Qt.ShiftModifier:
+            factor = 2 ** max(-4, min(4, event.angleDelta().y() / 120))
+            self.precision = max(1 / 32, min(16, self.precision * factor))
+            self.hint.emit(f'Fine drag speed   {self.precision:g}×  ·  Shift + wheel to adjust')
+        event.accept()
+
     def wheelEvent(self, event):
         if self.drag:
+            self.tune(event)
             return
         if event.modifiers() & Qt.ShiftModifier:
             self.offset = max(
@@ -399,8 +415,25 @@ class Overview(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         a, b = self.edges()
-        p.fillRect(18, 6, self.width() - 36, 8, QColor('#223445'))
-        p.fillRect(QRectF(a, 3, max(1, b - a), 14), QColor('#365e71'))
+        t = self.timeline
+        scale = max(1, self.width() - 36) / t.duration
+        p.fillRect(18, 5, self.width() - 36, 10, QColor('#334050'))
+        for start, end in t.sections:
+            p.fillRect(
+                QRectF(18 + start * scale, 5, max(1, (end - start) * scale - 1), 10), QColor('#338e75')
+            )
+        for x, y in ((18, a), (b, self.width() - 18)):
+            p.fillRect(QRectF(x, 5, y - x, 10), QColor(0, 0, 0, 100))
+        p.setPen(QColor('#93c4d6'))
+        p.drawRect(QRectF(a, 3, max(1, b - a), 14))
+        p.setPen(Qt.NoPen)
+        for pos, kind, _ in t.markers:
+            x = 18 + pos * scale
+            if kind == 'Screenshot':
+                p.fillRect(QRectF(x - 1.5, 10, 3, 6), QColor(PURPLE))
+            else:
+                p.setBrush(QColor(GOLD))
+                p.drawPolygon(QPolygonF([QPointF(x - 3, 3), QPointF(x + 3, 3), QPointF(x, 10)]))
         p.setBrush(QColor('#93c4d6'))
         for x in (a - 12, b):
             p.drawRoundedRect(QRectF(x, 2, 12, 16), 3, 3)
@@ -414,6 +447,7 @@ class Overview(QWidget):
         if event.button() not in (Qt.LeftButton, Qt.MiddleButton):
             return
         x = self.origin = event.position().x()
+        self.travel = 0
         t = self.timeline
         self.drag = 'move' if event.button() == Qt.MiddleButton else self.hit(x)
         if self.drag == 'center':
@@ -433,7 +467,12 @@ class Overview(QWidget):
             self.setCursor(Qt.SizeHorCursor if self.hit(x) in ('left', 'right') else Qt.OpenHandCursor)
             return
         t = self.timeline
-        dx = (x - self.origin) * t.duration / max(1, self.width() - 36)
+        delta = x - self.origin
+        self.origin = x
+        self.travel += delta * (
+            min(0.5, t.precision / 10) if event.modifiers() & Qt.ShiftModifier else 1
+        )
+        dx = self.travel * t.duration / max(1, self.width() - 36)
         a, b = self.initial
         minimum = min(2, t.duration / 200)
         if self.drag == 'left':
@@ -448,7 +487,14 @@ class Overview(QWidget):
         t.viewChanged.emit()
         t.update()
 
+    def wheelEvent(self, event):
+        if self.drag:
+            self.timeline.tune(event)
+        else:
+            event.ignore()
+
     def mouseReleaseEvent(self, event):
+        self.timeline.hint.emit('')
         self.drag = None
         self.unsetCursor()
 

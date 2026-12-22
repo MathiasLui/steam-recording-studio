@@ -50,6 +50,8 @@ def register(window):
             ('Scrub the blue track', ('Click or drag',), None),
             ('Select a new range on the timeline', ('Shift+Drag',), None),
             ('Move a selection or kept section', ('Drag body',), None),
+            ('Fine scrub or move', ('Hold Shift while dragging',), None),
+            ('Change fine drag speed', ('Shift+Wheel during drag',), None),
             ('Fine trim at either grip', ('Shift+Drag grip',), None),
             ('Zoom timeline or picture', ('Wheel',), None),
             ('Pan timeline or zoomed video', ('Middle drag',), None),

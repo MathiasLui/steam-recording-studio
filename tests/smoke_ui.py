@@ -68,6 +68,8 @@ def exercise(window):
     timeline.markers = [(5.0, 'Marker', 'Test'), (125.25, 'Screenshot', 'Still')]
     window.highlight(1)
     yield lambda: not window.switching and abs(window.source_position() - 5) < 0.065
+    assert len(window.highlights()) == 1
+    window.screenshots.setChecked(True)
     window.highlight(1)
     yield lambda: not window.switching and abs(window.source_position() - 125.25) < 0.065
     window.highlight(-1)

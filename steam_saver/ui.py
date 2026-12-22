@@ -26,6 +26,7 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -439,7 +440,14 @@ class MainWindow(QMainWindow):
             symbol = QLabel()
             symbol.setPixmap(icon(name, color).pixmap(15, 15))
             row.addWidget(symbol)
-            row.addWidget(label(title, 'subtitle'))
+            if name == 'photo':
+                self.screenshots = QCheckBox('Screenshots')
+                self.screenshots.setChecked(self.config.get('screenshots', False))
+                self.screenshots.setToolTip('Include screenshots when jumping between highlights')
+                self.screenshots.toggled.connect(self.toggle_screenshots)
+                row.addWidget(self.screenshots)
+            else:
+                row.addWidget(label(title, 'subtitle'))
             row.addSpacing(5)
         row.addWidget(self.next_marker)
         row.addStretch()
@@ -1140,9 +1148,17 @@ class MainWindow(QMainWindow):
         self.timeline.update()
         self.set_source_position(position, False)
 
+    def toggle_screenshots(self, enabled):
+        self.config['screenshots'] = enabled
+        self.set_busy_controls()
+        self.save_settings()
+
+    def highlights(self):
+        return [m for m in self.timeline.markers if m[1] != 'Screenshot' or self.screenshots.isChecked()]
+
     def highlight(self, direction):
         t = self.cursor_time()
-        markers = self.timeline.markers
+        markers = self.highlights()
         for pos, kind, desc in markers if direction > 0 else reversed(markers):
             if (pos - t) * direction > 0.002:
                 self.jump_highlight(pos)
@@ -1768,8 +1784,8 @@ class MainWindow(QMainWindow):
         busy = self.runner is not None
         self.undo_button.setEnabled(bool(self.history))
         self.redo_button.setEnabled(bool(self.future))
-        self.prev_marker.setEnabled(bool(self.timeline.markers))
-        self.next_marker.setEnabled(bool(self.timeline.markers))
+        self.prev_marker.setEnabled(bool(self.highlights()))
+        self.next_marker.setEnabled(bool(self.highlights()))
         self.source_button.setEnabled(bool(self.recording))
         self.terminal.setEnabled(bool(self.recording))
         self.export_button.setEnabled(
