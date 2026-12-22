@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from steam_saver.audio import analyze, automatic_threshold, columns, review_pauses, silence
 from steam_saver.discovery import iso_duration, parse_recording, read_vdf
-from steam_saver.edit import Edit, Section, merge_ranges, timecode
+from steam_saver.edit import Edit, Layout, Section, merge_ranges, timecode
 from steam_saver.media import (
     ExportSettings,
     MediaError,
@@ -65,6 +65,22 @@ class PauseTests(unittest.TestCase):
 
 
 class EditTests(unittest.TestCase):
+    def test_portrait_layout_sessions(self):
+        edit = Edit(10)
+        legacy = edit.to_dict()
+        legacy.pop('layout')
+        legacy['sections'][0].pop('layout')
+        self.assertEqual(edit, Edit.from_dict(10, legacy))
+        edit.layout = Layout('stack', above=True)
+        edit.sections[0].layout = Layout('overlay', inset=(0.2, 0.2, 0.4))
+        edit.split(4)
+        self.assertEqual(edit.sections[1].layout, edit.sections[0].layout)
+        saved = json.loads(json.dumps(edit.to_dict()))
+        self.assertEqual(Edit.from_dict(10, saved), edit)
+        saved['layout']['region'] = [0.6, 0.6, 0.7, 0.7]
+        with self.assertRaises(ValueError):
+            Edit.from_dict(10, saved)
+
     def test_overlapping_cuts_and_trim_intersection(self):
         edit = Edit(100, start=10, end=90, cuts=[(0, 15), (30, 50), (45, 60), (95, 100)])
         self.assertEqual(edit.kept(), [(15, 30), (60, 90)])
@@ -278,7 +294,7 @@ class MediaIntegrationTests(unittest.TestCase):
     def playlist(self, r, name):
         return Playlist(r, self.root / name)
 
-    def pixel(self, path, time):
+    def pixel(self, path, time, filters='scale=1:1'):
         result = subprocess.run(
             [
                 'ffmpeg',
@@ -291,7 +307,7 @@ class MediaIntegrationTests(unittest.TestCase):
                 '-frames:v',
                 '1',
                 '-vf',
-                'scale=1:1',
+                filters,
                 '-pix_fmt',
                 'rgb24',
                 '-f',
@@ -483,6 +499,27 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertGreater(self.pixel(target, 0.05)[0], 220)
         self.assertGreater(self.pixel(target, 0.10)[2], 220)
 
+    def test_layout_pixels(self):
+        record = self.recording()
+        for mode, above in [('stack', False), ('stack', True), ('overlay', False)]:
+            layout = Layout(mode, region=(0.7, 0.2, 0.25, 0.4), inset=(0.25, 0.7, 0.5), above=above)
+            settings = ExportSettings(portrait=True, crop=(0.1, 0.5, 1), layout=layout)
+            target = self.root / f'{mode}-{above}.mp4'
+            Runner().run(
+                [
+                    '-f',
+                    'lavfi',
+                    '-i',
+                    'color=red:s=320x180:r=20:d=1,drawbox=x=160:y=0:w=160:h=180:color=blue:t=fill',
+                    *settings.video_args(record, 0, 'start=0:duration=1'),
+                    target,
+                ]
+            )
+            for y, channel in [(20, 2 if above else 0), (150, 0 if above else 2)]:
+                self.assertGreater(self.pixel(target, 0.2, f'crop=4:4:50:{y}')[channel], 210)
+            if mode == 'overlay':
+                self.assertGreater(self.pixel(target, 0.2, 'crop=4:4:4:150')[0], 210)
+
     def test_portrait_path_and_sample(self):
         source = self.playlist(self.recording(), 'portrait')
         parts = (
@@ -493,7 +530,8 @@ class MediaIntegrationTests(unittest.TestCase):
         )
         parts[1].change_curve(0, 'both')
         parts[1].change_curve(1, 'out')
-        settings = ExportSettings(sections=parts, portrait=True)
+        parts[0].layout = Layout('overlay')
+        settings = ExportSettings(sections=parts, portrait=True, layout=Layout('stack'))
         out = self.root / 'vertical.mp4'
         export_video(Runner(), source, [s.bounds for s in parts], out, settings)
         original, encoded, sample = quality_sample(

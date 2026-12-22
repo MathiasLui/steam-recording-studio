@@ -1,0 +1,322 @@
+"""Arrange two views of one video frame on a portrait canvas."""
+
+from dataclasses import replace
+
+from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .edit import Layout, portrait_box
+from .widgets import icon
+
+MODES = {'single': 'Single crop', 'overlay': 'Overlay', 'stack': 'Stacked'}
+GOLD = QColor('#ffca62')
+CYAN = QColor('#61e4e9')
+
+
+def project(rect, box):
+    x, y, w, h = box
+    return QRectF(
+        rect.x() + x * rect.width(), rect.y() + y * rect.height(), w * rect.width(), h * rect.height()
+    )
+
+
+def draw_layout(painter, dest, image, frame, layout):
+    main = portrait_box(image.width(), image.height(), frame, layout.main_aspect)
+    painter.drawImage(project(dest, layout.main_rect()), image, QRectF(*main))
+    if layout.mode != 'single':
+        region, extra = layout.detail(image.width(), image.height())
+        painter.drawImage(project(dest, extra), image, QRectF(*region))
+
+
+def clamp(value, low, high):
+    return min(high, max(low, value))
+
+
+def resize(box, bounds, grip, delta, aspect):
+    """Resize around the opposite grip. An unlocked source box can have any shape."""
+    sx, sy = grip
+    anchor = box.center() - QPointF(sx * box.width() / 2, sy * box.height() / 2)
+    room_x = bounds.right() - anchor.x() if sx > 0 else anchor.x() - bounds.left()
+    room_y = bounds.bottom() - anchor.y() if sy > 0 else anchor.y() - bounds.top()
+    if not sx:
+        room_x = 2 * min(room_x, bounds.right() - anchor.x())
+    if not sy:
+        room_y = 2 * min(room_y, bounds.bottom() - anchor.y())
+    if aspect:
+        dy = (sx * delta.x() * aspect + sy * delta.y()) / ((sx * aspect) ** 2 + sy**2)
+        h = clamp(box.height() + dy, max(10, 10 / aspect), min(room_y, room_x / aspect))
+        w = h * aspect
+    else:
+        w = clamp(box.width() + sx * delta.x(), 10, room_x) if sx else box.width()
+        h = clamp(box.height() + sy * delta.y(), 10, room_y) if sy else box.height()
+    return QRectF(anchor.x() + (sx - 1) * w / 2, anchor.y() + (sy - 1) * h / 2, w, h)
+
+
+class LayoutView(QWidget):
+    def __init__(self, editor, output):
+        super().__init__()
+        self.editor = editor
+        self.output = output
+        self.setMouseTracking(True)
+        self.setMinimumSize(142 if output else 310, 190)
+        self.origin = None
+
+    def bounds(self):
+        image = self.editor.image
+        ratio = 9 / 16 if self.output else image.width() / image.height()
+        h = min(self.height() - 24, (self.width() - 24) / ratio)
+        rect = QRectF(0, 0, h * ratio, h)
+        rect.moveCenter(QRectF(self.rect()).center())
+        return rect
+
+    def detail_rect(self):
+        rect = self.bounds()
+        image = self.editor.image
+        region, extra = self.editor.value.detail(image.width(), image.height())
+        if self.output:
+            return project(rect, extra)
+        x, y, w, h = region
+        return project(
+            rect, (x / image.width(), y / image.height(), w / image.width(), h / image.height())
+        )
+
+    def divider(self):
+        box = self.detail_rect()
+        return box.bottom() if self.editor.value.above else box.top()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#090f16'))
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        rect = self.bounds()
+        image, frame, layout = self.editor.image, self.editor.frame, self.editor.value
+        if self.output:
+            draw_layout(p, rect, image, frame, layout)
+        else:
+            p.drawImage(rect, image)
+            main = QRectF(*portrait_box(rect.width(), rect.height(), frame, layout.main_aspect))
+            main.translate(rect.topLeft())
+            p.setPen(QPen(CYAN, 2))
+            p.drawRect(main)
+        if layout.mode == 'single':
+            return
+        box = self.detail_rect()
+        p.setPen(QPen(GOLD, 2))
+        if self.output and layout.mode == 'stack':
+            y = self.divider()
+            p.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+            p.fillRect(QRectF(rect.center().x() - 19, y - 4, 38, 8), GOLD)
+            return
+        p.drawRect(box)
+        for corner in [box.topLeft(), box.topRight(), box.bottomLeft(), box.bottomRight()]:
+            p.fillRect(QRectF(corner.x() - 5, corner.y() - 5, 10, 10), GOLD)
+
+    def hit(self, point):
+        mode = self.editor.value.mode
+        if mode == 'single':
+            return None
+        box = self.detail_rect()
+        if self.output and mode == 'stack':
+            if abs(point.y() - self.divider()) <= 14 and box.left() <= point.x() <= box.right():
+                return 'divide'
+            return None
+        if box.adjusted(-10, -10, 10, 10).contains(point):
+
+            def side(value, low, high):
+                margin = min(11, (high - low) / 3)
+                return -1 if value <= low + margin else (1 if value >= high - margin else 0)
+
+            sx = side(point.x(), box.left(), box.right())
+            sy = side(point.y(), box.top(), box.bottom())
+            return (sx, sy) if sx or sy else 'move'
+        if not self.output and self.bounds().contains(point):
+            return 'draw'
+        return None
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.action = self.hit(e.position())
+            if self.action:
+                self.origin = e.position()
+                self.original = self.detail_rect()
+                self.start = self.editor.value
+
+    def mouseReleaseEvent(self, e):
+        self.origin = None
+        self.unsetCursor()
+
+    def mouseMoveEvent(self, e):
+        if self.origin is None:
+            action = self.hit(e.position())
+            if isinstance(action, tuple):
+                sx, sy = action
+                self.setCursor(
+                    (Qt.SizeFDiagCursor if sx == sy else Qt.SizeBDiagCursor)
+                    if sx and sy
+                    else Qt.SizeHorCursor
+                    if sx
+                    else Qt.SizeVerCursor
+                )
+            else:
+                self.setCursor(
+                    {'move': Qt.OpenHandCursor, 'draw': Qt.CrossCursor, 'divide': Qt.SplitVCursor}.get(
+                        action, Qt.ArrowCursor
+                    )
+                )
+            return
+        rect = self.bounds()
+        delta = e.position() - self.origin
+        box = QRectF(self.original)
+        layout = self.start
+        if self.action == 'divide':
+            share = layout.share + delta.y() / rect.height() * (1 if layout.above else -1)
+            self.editor.set_value(replace(layout, share=clamp(share, 0.15, 0.8)))
+            return
+        if self.action == 'draw':
+            box = QRectF(self.origin, e.position()).normalized().intersected(rect)
+            if min(box.width(), box.height()) < 8:
+                return
+        elif self.action == 'move':
+            self.setCursor(Qt.ClosedHandCursor)
+            box.moveLeft(clamp(box.left() + delta.x(), rect.left(), rect.right() - box.width()))
+            box.moveTop(clamp(box.top() + delta.y(), rect.top(), rect.bottom() - box.height()))
+        else:
+            aspect = box.width() / box.height() if self.output or layout.mode == 'stack' else None
+            box = resize(box, rect, self.action, delta, aspect)
+        x = max(0, (box.left() - rect.left()) / rect.width())
+        y = max(0, (box.top() - rect.top()) / rect.height())
+        w = min(1, box.width() / rect.width())
+        h = min(1, box.height() / rect.height())
+        if self.output:
+            layout = replace(layout, inset=(x, y, max(0.05, w)))
+        else:
+            layout = replace(layout, region=(x, y, w, h))
+        self.editor.set_value(layout)
+
+
+class LayoutDialog(QDialog):
+    def __init__(self, parent, image, frame, value, scope):
+        super().__init__(parent)
+        self.image = image
+        self.frame = frame
+        self.setWindowTitle('Portrait layout')
+        self.resize(QSize(1100, 690).boundedTo(self.screen().availableGeometry().size() - QSize(60, 90)))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 16)
+        outer.setSpacing(12)
+        top = QHBoxLayout()
+        title = QLabel('Portrait layout')
+        title.setObjectName('title')
+        top.addWidget(title)
+        target = QLabel(self.fontMetrics().elidedText(scope, Qt.ElideRight, 180))
+        target.setObjectName('subtitle')
+        top.addWidget(target)
+        top.addStretch()
+        self.modes = {}
+        self.group = QButtonGroup(self)
+        for mode, name in MODES.items():
+            button = QPushButton(icon(mode), name)
+            button.setCheckable(True)
+            button.setStyleSheet(
+                'QPushButton:checked { background:#173941; border-color:#58dbe0; color:#aff7fa; }'
+            )
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda _, m=mode: self.set_value(replace(self.value, mode=m)))
+            self.group.addButton(button)
+            self.modes[mode] = button
+            top.addWidget(button)
+        outer.addLayout(top)
+        views = QHBoxLayout()
+        views.setSpacing(14)
+        self.source = LayoutView(self, False)
+        self.output = LayoutView(self, True)
+        for view, text, stretch in [(self.source, 'SOURCE', 7), (self.output, '9:16 PREVIEW', 3)]:
+            column = QVBoxLayout()
+            label = QLabel(text)
+            label.setObjectName('section')
+            heading = QHBoxLayout()
+            heading.addWidget(label)
+            heading.addStretch()
+            if view is self.source:
+                for name, color in [('Main crop', CYAN), ('Detail', GOLD)]:
+                    item = QLabel(name)
+                    item.setStyleSheet(f'color:{color.name()};font-size:12px;')
+                    heading.addWidget(item)
+                    if color == GOLD:
+                        self.legend = item
+            column.addLayout(heading)
+            column.addWidget(view, 1)
+            views.addLayout(column, stretch)
+        outer.addLayout(views, 1)
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        outer.addWidget(self.hint)
+        bottom = QHBoxLayout()
+        self.swap = QPushButton()
+        self.swap.clicked.connect(
+            lambda: self.set_value(replace(self.value, above=not self.value.above))
+        )
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setAccessibleName('Detail size')
+        self.slider.valueChanged.connect(self.change_size)
+        self.slider.setMaximumWidth(240)
+        self.label = QLabel()
+        for widget in self.swap, self.label, self.slider:
+            bottom.addWidget(widget)
+        bottom.addStretch()
+        for text, action in [
+            ('Reset', self.reset),
+            ('Cancel', self.reject),
+            ('Apply layout', self.accept),
+        ]:
+            button = QPushButton(text)
+            button.clicked.connect(action)
+            button.setAutoDefault(False)
+            if text == 'Apply layout':
+                button.setObjectName('primary')
+                button.setDefault(True)
+            bottom.addWidget(button)
+        outer.addLayout(bottom)
+        self.set_value(value)
+
+    def reset(self):
+        self.set_value(Layout(mode=self.value.mode))
+
+    def change_size(self, percent):
+        if self.value.mode == 'stack':
+            self.set_value(replace(self.value, share=percent / 100))
+        else:
+            self.set_value(replace(self.value, inset=(*self.value.inset[:2], percent / 100)))
+
+    def set_value(self, value):
+        self.value = value
+        self.modes[value.mode].setChecked(True)
+        stack = value.mode == 'stack'
+        self.legend.setVisible(value.mode != 'single')
+        self.swap.setVisible(stack)
+        self.swap.setText('Move below' if value.above else 'Move above')
+        self.slider.setVisible(value.mode != 'single')
+        self.label.setVisible(value.mode != 'single')
+        with QSignalBlocker(self.slider):
+            self.slider.setRange(*((15, 80) if stack else (5, 100)))
+            self.slider.setValue(round(100 * (value.share if stack else value.inset[2])))
+        self.label.setText(('Height' if stack else 'Width') + f'  {self.slider.value()}%')
+        self.hint.setText(
+            {
+                'single': 'The cyan frame follows your crop and keyframes. Use Frame crop in the editor to adjust it.',
+                'overlay': 'Draw around a detail in the source. Move or resize the gold box in either view.',
+                'stack': 'Draw around a detail in the source. Drag the gold divider to adjust the split.',
+            }[value.mode]
+        )
+        self.source.update()
+        self.output.update()

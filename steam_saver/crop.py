@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .composition import MODES, LayoutDialog
 from .edit import EASING, portrait_box, timecode
 from .widgets import icon, tool
 
@@ -45,6 +46,12 @@ class CropPanel(QWidget):
         self.editing.toggled.connect(self.toggle_edit)
         row.addWidget(self.editing)
         layout.addLayout(row)
+        self.layout_button = QPushButton()
+        self.layout_button.clicked.connect(self.open_layout)
+        layout.addWidget(self.layout_button)
+        self.inherit = QPushButton('Use global layout')
+        self.inherit.clicked.connect(lambda: self.apply_layout(None))
+        layout.addWidget(self.inherit)
         self.options = QWidget()
         layout.addWidget(self.options)
         options = QVBoxLayout(self.options)
@@ -102,6 +109,32 @@ class CropPanel(QWidget):
         self.reset = QPushButton()
         self.reset.clicked.connect(self.clear)
         options.addWidget(self.reset)
+
+    def open_layout(self):
+        w = self.window
+        if w.switching or w.seek_timer.isActive():
+            w.statusBar().showMessage('Wait for a video frame before setting the layout.', 3500)
+            return
+        w.player.pause()
+        image = w.video.canvas.image
+        if image.isNull():
+            w.statusBar().showMessage('Move the playhead to a video frame first.', 3500)
+            return
+        target = self.target()
+        value = target.layout if target and target.layout else w.edit.layout
+        dialog = LayoutDialog(w, image, w.video.canvas.crop, value, w.scope.currentText())
+        if dialog.exec():
+            self.apply_layout(dialog.value)
+            if not self.draft:
+                self.editing.setChecked(False)
+        dialog.deleteLater()
+
+    def apply_layout(self, value):
+        w = self.window
+        with w.changing():
+            target = self.target() or w.edit
+            target.layout = value
+            self.changed()
 
     def center(self):
         self.set_frame(0.5, 0.5, self.window.video.canvas.crop[2])
@@ -265,15 +298,26 @@ class CropPanel(QWidget):
         )
         with QSignalBlocker(self.enabled):
             self.enabled.setChecked(enabled)
+        self.layout_button.setVisible(enabled)
+        target = self.target()
+        self.inherit.setVisible(bool(enabled and target and target.layout))
         self.editing.setEnabled(enabled)
         self.editing.setText('Done framing' if editing else 'Frame crop')
         self.options.setVisible(bool(editing))
         frame = None
         if enabled:
             clip = edit.at(t)
+            layout = target.layout if target and target.layout else edit.layout
+            if self.layout_button.property('mode') != layout.mode:
+                self.layout_button.setProperty('mode', layout.mode)
+                self.layout_button.setIcon(icon(layout.mode))
+                self.layout_button.setText('Layout  ·  ' + MODES[layout.mode] + '…')
+            composition = clip.layout if clip and clip.layout else edit.layout
+            if canvas.composition != composition:
+                canvas.composition = composition
+                canvas.update()
             frame = clip.framing(t, edit.crop) if clip else edit.crop
         if editing:
-            target = self.target()
             clip, t, key = self.context(t)
             inside = not target or bool(clip)
             # Navigation remains available even when the playhead is in a gap.
@@ -343,7 +387,9 @@ class CropPanel(QWidget):
             return
         width, height = w.recording.video.width, w.recording.video.height
         size = max(0.1, min(1.0, size))
-        left, top, bw, bh = portrait_box(width, height, (x, y, size))
+        left, top, bw, bh = portrait_box(
+            width, height, (x, y, size), w.video.canvas.composition.main_aspect
+        )
         frame = ((left + bw / 2) / width, (top + bh / 2) / height, size)
         if clip and (clip.keys or (not self.target() and clip.crop)):
             with w.changing():

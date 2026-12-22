@@ -81,6 +81,63 @@ def interpolate(curve, progress):
     return (eased(mode, a + progress * (b - a)) - low) / (high - low)
 
 
+@dataclass(frozen=True)
+class Layout:
+    """Static second view from the same frame. Coordinates are fractions of each image."""
+
+    mode: str = 'single'
+    region: tuple = (0.03, 0.63, 0.29, 0.32)
+    inset: tuple = (0.05, 0.05, 0.46)
+    share: float = 1 / 3
+    above: bool = False
+
+    @classmethod
+    def read(cls, data):
+        result = cls(**data)
+        x, y, w, h = map(float, result.region)
+        left, top, size = map(float, result.inset)
+        if not (
+            result.mode in ('single', 'overlay', 'stack')
+            and 0 <= x < x + w <= 1.000001
+            and 0 <= y < y + h <= 1.000001
+            and 0 <= left <= 1
+            and 0 <= top <= 1
+            and 0.05 <= size <= 1
+            and 0.15 <= result.share <= 0.8
+            and isinstance(result.above, bool)
+        ):
+            raise ValueError('Invalid portrait layout')
+        return cls(result.mode, (x, y, w, h), (left, top, size), result.share, result.above)
+
+    @property
+    def main_aspect(self):
+        return (9 / 16) / (1 - self.share) if self.mode == 'stack' else 9 / 16
+
+    def detail(self, width, height):
+        """Return the sampled pixel rectangle and its destination on a unit portrait canvas."""
+        x, y, w, h = self.region
+        x, y, w, h = x * width, y * height, w * width, h * height
+        if self.mode == 'stack':
+            aspect = (9 / 16) / self.share
+            cw, ch = min(w, h * aspect), min(h, w / aspect)
+            return (x + (w - cw) / 2, y + (h - ch) / 2, cw, ch), (
+                0,
+                0 if self.above else 1 - self.share,
+                1,
+                self.share,
+            )
+        left, top, size = self.inset
+        ratio = (9 / 16) * h / w
+        dw = min(size, 1 / ratio)
+        dh = dw * ratio
+        return (x, y, w, h), (min(left, 1 - dw), min(top, 1 - dh), dw, dh)
+
+    def main_rect(self):
+        if self.mode != 'stack':
+            return (0, 0, 1, 1)
+        return (0, self.share if self.above else 0, 1, 1 - self.share)
+
+
 @dataclass
 class Section:
     start: float
@@ -95,6 +152,7 @@ class Section:
     keys: list = field(default_factory=list)
     # Each outgoing interval keeps its portion of the easing curve through a cut.
     curves: list = field(default_factory=list)
+    layout: Layout | None = None
 
     @property
     def editable_keys(self):
@@ -136,7 +194,7 @@ class Section:
         return self.start, self.end
 
     def settings(self):
-        return self.colors, self.speed, self.sound, self.crop, self.keys, self.curves
+        return self.colors, self.speed, self.sound, self.crop, self.keys, self.curves, self.layout
 
     def framing(self, t, default):
         if not self.keys:
@@ -194,6 +252,7 @@ class Edit:
     manual: bool
     portrait: bool
     crop: tuple
+    layout: Layout
 
     def __init__(self, duration, start=0, end=None, cuts=()):
         self.duration = duration
@@ -201,6 +260,7 @@ class Edit:
         self.manual = False
         self.adjustments = DEFAULTS.copy()
         self.portrait = False
+        self.layout = Layout()
         self.crop = (0.5, 0.5, 1.0)
 
     def kept(self):
@@ -267,6 +327,7 @@ class Edit:
             'adjustments': self.adjustments,
             'portrait': self.portrait,
             'crop': self.crop,
+            'layout': asdict(self.layout),
         }
 
     @classmethod
@@ -291,6 +352,7 @@ class Edit:
         edit.manual = bool(saved.get('manual'))
         edit.portrait = bool(saved.get('portrait'))
         edit.crop = frame(saved.get('crop', edit.crop))
+        edit.layout = Layout.read(saved.get('layout', {}))
         edit.sections = []
         for data in saved['sections']:
             s = Section(**data)
@@ -301,6 +363,8 @@ class Edit:
                 and isinstance(s.name, str)
             ):
                 raise ValueError('Invalid section')
+            if s.layout is not None:
+                s.layout = Layout.read(s.layout)
             s.colors = read_colors(s.colors)
             if s.crop:
                 s.crop = frame(s.crop)
@@ -335,8 +399,8 @@ def timecode(seconds, milliseconds=False):
     return f'{base}.{ms:03}' if milliseconds else base
 
 
-def portrait_box(width, height, frame):
+def portrait_box(width, height, frame, aspect=9 / 16):
     x, y, fraction = frame
-    h = min(height, width * 16 / 9) * fraction
-    w = h * 9 / 16
+    h = min(height, width / aspect) * fraction
+    w = h * aspect
     return (max(0, min(width - w, width * x - w / 2)), max(0, min(height - h, height * y - h / 2)), w, h)

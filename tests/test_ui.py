@@ -83,6 +83,51 @@ class InteractionTests(unittest.TestCase):
         self.assertAlmostEqual(t.keys[1][1], 15.95)
         QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, p + QPoint(120, 0))
 
+    def test_portrait_detail_editor(self):
+        from steam_saver.composition import LayoutDialog
+        from steam_saver.edit import Layout
+
+        image = QImage(640, 360, QImage.Format_RGB32)
+        image.fill(Qt.red)
+        dialog = LayoutDialog(None, image, (0.5, 0.5, 1), Layout(), 'Entire recording')
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.app.processEvents()
+        dialog.modes['overlay'].click()
+        self.app.processEvents()
+        source, output = dialog.source, dialog.output
+
+        def drag(view, start, delta):
+            point = start.toPoint()
+            QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.mouseMove(view, point + delta)
+            QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, point + delta)
+
+        drag(source, source.bounds().center(), QPoint(100, 50))
+        self.assertAlmostEqual(source.detail_rect().width(), 100, delta=1)
+        self.assertAlmostEqual(source.detail_rect().height(), 50, delta=1)
+        drag(source, source.detail_rect().topLeft(), QPoint(-30, 0))
+        self.assertAlmostEqual(source.detail_rect().width(), 130, delta=1)
+        before = output.detail_rect()
+        drag(output, before.center(), QPoint(12, 65))
+        self.assertAlmostEqual(output.detail_rect().y(), before.y() + 65, delta=1)
+        drag(output, output.detail_rect().bottomRight(), QPoint(15, 10))
+        self.assertGreater(output.detail_rect().width(), before.width())
+        self.assertAlmostEqual(
+            output.detail_rect().width() / output.detail_rect().height(), 2.6, delta=0.1
+        )
+        dialog.modes['stack'].click()
+        self.app.processEvents()
+        drag(output, QPointF(output.bounds().center().x(), output.divider()), QPoint(0, -35))
+        self.assertGreater(dialog.value.share, 1 / 3)
+        dialog.swap.click()
+        self.assertTrue(dialog.value.above)
+        self.assertAlmostEqual(output.detail_rect().top(), output.bounds().top())
+        self.assertAlmostEqual(
+            source.detail_rect().width() / source.detail_rect().height(),
+            output.detail_rect().width() / output.detail_rect().height(),
+        )
+
     def test_crop_resize_and_axis_lock(self):
         canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
         canvas.resize(668, 388)

@@ -62,7 +62,7 @@ from .audio import analyze
 from .crop import CropPanel
 from .desktop import open_folder, open_terminal
 from .discovery import discover
-from .edit import CHANNELS, DEFAULTS, Edit, Section, timecode
+from .edit import CHANNELS, DEFAULTS, Edit, Layout, Section, timecode
 from .media import (
     ExportSettings,
     MediaError,
@@ -2216,6 +2216,7 @@ class MainWindow(QMainWindow):
             limit_mb=self.limit.value() if self.mode.currentIndex() == 2 else 0,
             preset=self.preset.currentData(),
             portrait=bool(self.edit and self.edit.portrait),
+            layout=self.edit.layout if self.edit else Layout(),
             crop=self.edit.crop if self.edit else (0.5, 0.5, 1),
             sections=tuple(deepcopy(self.edit.sections)) if self.edit else (),
             **{k.lower(): value for k, value in values.items()},

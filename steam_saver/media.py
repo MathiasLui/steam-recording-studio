@@ -10,11 +10,11 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .discovery import Recording
-from .edit import Section, eased, portrait_box
+from .edit import Layout, Section, eased, portrait_box
 from .runtime import executable, subprocess_flags, tool_environment
 
 
@@ -178,12 +178,19 @@ class ExportSettings:
     portrait: bool = False
     crop: tuple = (0.5, 0.5, 1.0)
 
+    layout: Layout = field(default_factory=Layout)
+
+    @property
+    def composition(self):
+        return self.clip.layout if self.clip and self.clip.layout else self.layout
+
     def framing_filter(self, record, start):
+        aspect = self.composition.main_aspect
         width, height = record.video.width, record.video.height
         keys = self.clip.keys if self.clip else []
         if len(keys) < 2:
             frame = self.clip.framing(start, self.crop) if self.clip else self.crop
-            x, y, w, h = portrait_box(width, height, frame)
+            x, y, w, h = portrait_box(width, height, frame, aspect)
             return f'crop={round(w)}:{round(h)}:{round(x)}:{round(y)}:exact=1'
 
         # perspective counts input frames from 1. Convert to source time after retiming.
@@ -211,8 +218,8 @@ class ExportSettings:
                 if end > t and a != b
             )
 
-        h = f'({min(height, width * 16 / 9)}*({curve(2)}))'
-        w = f'({h}*9/16)'
+        h = f'({min(height, width / aspect)}*({curve(2)}))'
+        w = f'({h}*{aspect})'
         x = f'clip(W*({curve(0)})-{w}/2,0,W-{w})'
         y = f'clip(H*({curve(1)})-{h}/2,0,H-{h})'
         points = [x, y, f'{x}+{w}', y, x, f'{y}+{h}', f'{x}+{w}', f'{y}+{h}']
@@ -271,6 +278,25 @@ class ExportSettings:
         )
         return 'lutrgb=' + ':'.join(f"{c}='{expr}'" for c in 'rgb')
 
+    def composite_filter(self, record, framing, width, height):
+        layout = self.composition
+        region, (left, top, w, h) = layout.detail(record.video.width, record.video.height)
+        x, y, rw, rh = map(round, region)
+        ew, eh = max(2, 2 * round(w * width / 2)), max(2, 2 * round(h * height / 2))
+        main_h = height - eh if layout.mode == 'stack' else height
+        # Both views use identical frames and timestamps after retiming.
+        graph = (
+            f'split[base][detail];[base]{framing},scale={width}:{main_h}:flags=lanczos,setsar=1[main];'
+            f'[detail]crop={max(1, rw)}:{max(1, rh)}:{x}:{y}:exact=1,'
+            f'scale={ew}:{eh}:flags=lanczos,setsar=1[extra];'
+        )
+        if layout.mode == 'stack':
+            order = '[extra][main]' if layout.above else '[main][extra]'
+            return graph + order + 'vstack=inputs=2'
+        dx = min(width - ew, 2 * round(left * width / 2))
+        dy = min(height - eh, 2 * round(top * height / 2))
+        return graph + f'[main][extra]overlay={dx}:{dy}:shortest=1'
+
     def video_args(self, record, start, trim):
         source_height = record.video.height
         args = ['-c:v', 'libx264', '-preset', self.preset, '-pix_fmt', 'yuv420p', '-threads', '4']
@@ -296,9 +322,15 @@ class ExportSettings:
         filters = [f'trim={trim}', 'settb=AVTB', f'setpts=(PTS-STARTPTS)/{self.speed}']
         filters.append(f'fps={record.fps:.8f}')
         if self.portrait:
-            filters.append(self.framing_filter(record, start))
+            framing = self.framing_filter(record, start)
             h = int(min(height or source_height, record.video.width * 16 / 9)) // 2 * 2
-            scale = f'scale={2 * round(h * 9 / 32)}:{h}:flags=lanczos'
+            w = 2 * round(h * 9 / 32)
+            if self.composition.mode == 'single':
+                filters.append(framing)
+                scale = f'scale={w}:{h}:flags=lanczos'
+            else:
+                filters.append(self.composite_filter(record, framing, w, h))
+                scale = ''
         filters.extend([self.color_filter(), scale, 'setsar=1'])
         args.extend(['-vf', ','.join(filter(None, filters))])
         return args

@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from steam_saver.edit import Layout
 from steam_saver.media import prepare_playback_window
 from steam_saver.share import ShareDialog
 from steam_saver.shortcuts import ShortcutDialog
@@ -286,6 +287,20 @@ def exercise(window):
     assert window.edit.portrait and window.video.canvas.edit_crop
     assert crop.key.icon().pixmap(16, 16).toImage().pixelColor(8, 8).name() == '#ffdb42'
     canvas = window.video.canvas
+    crop.apply_layout(Layout('stack', share=0.5))
+    assert canvas.composition.mode == 'stack'
+    assert abs(canvas.crop_rect().width() / canvas.crop_rect().height() - 9 / 8) < 0.001
+    window.scope.setCurrentIndex(1)
+    crop.apply_layout(Layout('overlay'))
+    assert crop.inherit.isVisible() and window.export_settings().at(20).composition.mode == 'overlay'
+    window.undo()
+    assert window.edit.sections[0].layout is None and canvas.composition.mode == 'stack'
+    window.redo()
+    assert canvas.composition.mode == 'overlay'
+    window.undo()
+    window.undo()
+    assert canvas.composition.mode == 'single'
+    window.scope.setCurrentIndex(0)
     for point, delta in [
         (canvas.crop_rect().center(), QPoint(30, 0)),
         (canvas.crop_rect().bottomRight(), QPoint(-20, -40)),

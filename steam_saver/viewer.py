@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .edit import portrait_box, timecode
+from .composition import draw_layout
+from .edit import Layout, portrait_box, timecode
 from .widgets import icon, tool
 
 
@@ -39,6 +40,7 @@ class Canvas(QWidget):
         self.origin = None
         self.dividing = False
         self.table = None
+        self.composition = Layout()
         self.crop = None
         self.edit_crop = False
         self.drag_crop = False
@@ -96,7 +98,9 @@ class Canvas(QWidget):
 
     def crop_rect(self):
         dest = self.bounds()
-        return QRectF(*portrait_box(dest.width(), dest.height(), self.crop)).translated(dest.topLeft())
+        return QRectF(
+            *portrait_box(dest.width(), dest.height(), self.crop, self.composition.main_aspect)
+        ).translated(dest.topLeft())
 
     def grip(self, point):
         if not self.crop or not self.edit_crop or self.image.isNull():
@@ -138,7 +142,7 @@ class Canvas(QWidget):
             center += QPointF(dx, dy)
         else:
             # Project corner motion onto the diagonal. Edges resize around their midpoint.
-            ratio = 9 / 16
+            ratio = self.composition.main_aspect
             change = (dx * sx * ratio + dy * sy) / (sx * sx * ratio * ratio + sy * sy)
             max_h = min(dest.height(), dest.width() / ratio)
             limit = max_h
@@ -154,7 +158,7 @@ class Canvas(QWidget):
         self.cropChange.emit(
             center.x() / dest.width(),
             center.y() / dest.height(),
-            h / min(dest.height(), dest.width() * 16 / 9),
+            h / min(dest.height(), dest.width() / self.composition.main_aspect),
         )
 
     def mousePressEvent(self, e):
@@ -218,6 +222,12 @@ class Canvas(QWidget):
         self.origin = None
         self.unsetCursor()
 
+    def draw_image(self, p, dest):
+        if self.crop and not self.edit_crop:
+            draw_layout(p, dest, self.image, self.crop, self.composition)
+        else:
+            p.drawImage(dest, self.image)
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.fillRect(self.rect(), Qt.black)
@@ -231,16 +241,16 @@ class Canvas(QWidget):
             buf = QImage(visible.size(), QImage.Format_RGB32)
             q = QPainter(buf)
             q.setRenderHint(QPainter.SmoothPixmapTransform)
-            q.drawImage(dest.translated(-visible.topLeft()), self.image, self.source())
+            self.draw_image(q, dest.translated(-visible.topLeft()))
             q.end()
             buf.bits()[:] = bytes(buf.constBits()).translate(self.table)
             p.drawImage(visible.topLeft(), buf)
         else:
-            p.drawImage(dest, self.image, self.source())
+            self.draw_image(p, dest)
         if self.edit_crop and self.crop:
-            frame = QRectF(*portrait_box(dest.width(), dest.height(), self.crop)).translated(
-                dest.topLeft()
-            )
+            frame = QRectF(
+                *portrait_box(dest.width(), dest.height(), self.crop, self.composition.main_aspect)
+            ).translated(dest.topLeft())
             shade = QColor(0, 0, 0, 165)
             for x, y, w, h in (
                 (0, 0, frame.left(), self.height()),
