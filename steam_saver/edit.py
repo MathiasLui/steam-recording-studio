@@ -96,6 +96,12 @@ class Section:
     # Each outgoing interval keeps its portion of the easing curve through a cut.
     curves: list = field(default_factory=list)
 
+    @property
+    def editable_keys(self):
+        # The exclusive end can carry interpolation data for the final frames.
+        # Only the section beginning at a cut owns the key at that time.
+        return [k for k in self.keys if self.start - 1e-8 <= k[0] < self.end - 1e-8]
+
     def curve(self, i):
         return self.curves[i] if 0 <= i < len(self.curves) else LINEAR
 
@@ -118,7 +124,9 @@ class Section:
 
     def remove_key(self, i):
         key = self.keys.pop(i)
-        if not self.keys:
+        if not self.editable_keys:
+            self.keys.clear()
+            self.curves.clear()
             self.crop = key[1:]
         if self.curves:
             self.curves.pop(min(i, len(self.curves) - 1))
@@ -150,7 +158,7 @@ class Section:
         result.start, result.end = a, b
         if self.keys:
             if move:
-                result.keys = [(t + a - self.start, *v) for t, *v in self.keys]
+                result.keys = [(a + (t - self.start), *v) for t, *v in self.keys]
             else:
                 result.keys = [k for k in self.keys if a <= k[0] <= b]
                 for edge in (a, b):
@@ -158,7 +166,8 @@ class Section:
                         k[0] == edge for k in result.keys
                     ):
                         result.keys.append((edge, *self.framing(edge, None)))
-                if not result.keys:
+                if not result.editable_keys:
+                    result.keys.clear()
                     result.crop = self.framing(a, None)
                 result.keys.sort()
                 result.curves = []

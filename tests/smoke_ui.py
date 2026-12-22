@@ -257,11 +257,61 @@ def exercise(window):
     assert len(window.edit.sections[0].keys) == 2
     crop.move_frame(0.1, 0)
     assert crop.key.text() == 'Update key' and window.edit.sections[0].keys[-1][1] == 0.5
+    moved = crop.draft
+    window.undo()
+    assert crop.draft is None and window.redo_button.isEnabled()
+    window.redo()
+    assert crop.draft == moved
+    crop.begin()
+    crop.zoom.setValue(185)
+    crop.zoom.setValue(190)
+    window.end_change()
+    window.undo()
+    assert crop.draft == moved
+    crop.move_frame(0.02, 0)
+    assert not window.redo_button.isEnabled()
     crop.key.click()
+    assert window.edit.sections[0].keys[-1][1] > 0.55
+    window.undo()
+    assert crop.draft is None and window.edit.sections[0].keys[-1][1] == 0.5
+    window.redo()
     assert window.edit.sections[0].keys[-1][1] > 0.55
     assert len(timeline.keys) == 2
     crop.apply_easing('both', set(timeline.keys))
     assert window.edit.sections[0].curve(0)[0] == 'both'
+    window.undo()
+    assert window.edit.sections[0].curve(0)[0] == 'linear'
+    window.redo()
+    assert window.edit.sections[0].curve(0)[0] == 'both'
+    window.split_section()
+    assert len(timeline.keys) == 2 and timeline.keys[-1][0] == window.edit.sections[1].uid
+    window.jump_highlight(9.98)
+    assert crop.next.isEnabled()
+    crop.next.click()
+    assert window.cursor_time() == 20 and crop.delete.isEnabled()
+    crop.next.click()
+    assert window.cursor_time() == 22 and crop.delete.isEnabled() and not crop.next.isEnabled()
+    crop.previous.click()
+    assert window.cursor_time() == 20
+    crop.next.click()
+    crop.delete.click()
+    assert len(timeline.keys) == 1 and crop.previous.isEnabled()
+    crop.previous.click()
+    crop.delete.click()
+    assert not timeline.keys
+    window.undo()
+    window.undo()
+    assert len(timeline.keys) == 2
+    window.undo()
+    assert len(window.edit.sections) == 1
+    window.timeline.setFocus()
+    for shortcut in Qt.Key_Delete, Qt.Key_X:
+        crop.pick_key(timeline.keys[-1], Qt.NoModifier)
+        timeline.selected_keys = {timeline.keys[-1]}
+        QTest.keyClick(timeline, shortcut)
+        assert len(timeline.keys) == 1 and window.edit.kept() == [(10, 45)]
+        window.undo()
+        assert len(timeline.keys) == 2
     crop.editing.click()
     assert not window.video.canvas.edit_crop
     window.preview_quality()

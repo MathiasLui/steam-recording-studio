@@ -41,7 +41,7 @@ def register(window):
             ('Rename selected section', ('F2',), w.rename_section),
             ('Extend or merge sections', ('Shift+A',), lambda: w.add_selection(extend=True)),
             ('Add section', ('A',), w.add_selection),
-            ('Remove selected time', ('X',), w.cut_selection),
+            ('Delete selected keys or remove selected time', ('X', 'Del'), w.delete_selected),
             ('Play selection', ('P',), w.preview_selection),
             ('Play kept sections', ('Shift+P',), w.preview_edit),
             ('Undo', ('Ctrl+Z',), w.undo),

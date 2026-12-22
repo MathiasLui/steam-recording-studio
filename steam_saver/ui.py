@@ -12,6 +12,7 @@ from bisect import bisect_right
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import (
     QEvent,
@@ -173,6 +174,11 @@ def parse_time(text):
     return result
 
 
+class DraftStep(NamedTuple):
+    before: tuple | None
+    after: tuple
+
+
 class UploadLimit(QDoubleSpinBox):
     def stepBy(self, steps):
         value = self.value()
@@ -253,6 +259,7 @@ class MainWindow(QMainWindow):
         self.future = []
         self.fps = 60
         self._preview_mode = None
+        self.paused_target = None
         self.pending_position = None
         self.generation = 0
         self.window_offset = 0
@@ -271,6 +278,7 @@ class MainWindow(QMainWindow):
         self.audio.setVolume(0.7)
         self.player.setAudioOutput(self.audio)
         self.player.positionChanged.connect(self.position_changed)
+        self.player.playbackStateChanged.connect(self.playback_state)
         self.player.playbackStateChanged.connect(
             lambda state: self.play.setIcon(
                 icon('pause' if state == QMediaPlayer.PlaybackState.PlayingState else 'play')
@@ -892,6 +900,7 @@ class MainWindow(QMainWindow):
         self.save_edit()
         self.save_timer.stop()
         self.seek_timer.stop()
+        self.paused_target = None
         self.generation += 1
         generation = self.generation
         self.loading_source = False
@@ -918,6 +927,7 @@ class MainWindow(QMainWindow):
         self.silence_button.setEnabled(False)
         self.timeline.sections = []
         self.timeline.set_keys([])
+        self.timeline.clear_key_selection()
         self.timeline.markers = []
         self.timeline.setEnabled(False)
         self.cuts_list.clear()
@@ -1116,6 +1126,12 @@ class MainWindow(QMainWindow):
         self.make_playlist(position)
         self.settings_changed()
 
+    def playback_state(self, state):
+        if state == QMediaPlayer.PlaybackState.PlayingState:
+            self.paused_target = None
+        elif state == QMediaPlayer.PlaybackState.PausedState and self.edit and not self.switching:
+            self.crop_panel.sync(self.cursor_time())
+
     def media_status(self, status):
         if status == QMediaPlayer.MediaStatus.LoadedMedia and self.loading_source:
             self.awaiting_media = False
@@ -1135,7 +1151,7 @@ class MainWindow(QMainWindow):
     def first_frame(self, frame):
         if self.edit and frame.isValid() and frame.startTime() >= 0:
             t = self.window_offset + frame.startTime() / 1e6
-            self.show_colors(t)
+            self.show_colors(t if self.player.isPlaying() else self.cursor_time())
         if self.loading_source and not self.awaiting_media and frame.isValid():
             self.loading_source = False
             self.switching = False
@@ -1209,6 +1225,7 @@ class MainWindow(QMainWindow):
         self.current_window = window
         self.window_offset = window.start
         self.window_end = window.end
+        self.paused_target = None if playing else position
         self.pending_position = position
         self.load_playing = playing
         # Qt can still deliver a frame from the previous source during setSource.
@@ -1223,6 +1240,17 @@ class MainWindow(QMainWindow):
         seconds = max(0, min(self.recording.duration - 0.001, seconds))
         if playing is None:
             playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        self.paused_target = None if playing else seconds
+        if not playing:
+            if (
+                self.crop_panel.editing.isChecked()
+                and self.inspector.currentIndex() == 1
+                and self.scope.currentIndex() > 0
+            ):
+                clip = self.edit.at(seconds)
+                if clip and clip is not self.crop_panel.target():
+                    self.scope.setCurrentIndex(self.edit.sections.index(clip) + 1)
+            self.crop_panel.sync(seconds)
         if (
             self.current_window
             and self.current_window.start <= seconds < self.current_window.end
@@ -1302,7 +1330,13 @@ class MainWindow(QMainWindow):
             return
         if self.switching or self.loading_source:
             return
-        t = self.window_offset + ms / 1000
+        t = (
+            self.paused_target
+            if self.paused_target is not None and not self.player.isPlaying()
+            else self.window_offset + ms / 1000
+        )
+        if not self.player.isPlaying():
+            self.crop_panel.sync(t)
         self.sync_rate(t)
         self.clock.setText(f'{timecode(t, True)} / {timecode(self.recording.duration)}')
         if self.timeline.drag != 'seek' and not self.seek_timer.isActive():
@@ -1378,6 +1412,7 @@ class MainWindow(QMainWindow):
             b = max(t, self.timeline.frame)
             if b <= a + 0.001:
                 a = 0
+        self.timeline.clear_key_selection()
         self.selection_changed(a, b)
 
     def cursor_time(self):
@@ -1388,6 +1423,8 @@ class MainWindow(QMainWindow):
                 return self.desired_window[1]
             if self.pending_position is not None:
                 return self.pending_position
+        if self.paused_target is not None and not self.player.isPlaying():
+            return self.paused_target
         return self.source_position()
 
     def jump(self, t):
@@ -1474,20 +1511,32 @@ class MainWindow(QMainWindow):
             self.timeline.selection,
             self.timeline.active,
             self.scope.currentIndex(),
+            self.timeline.selected_keys.copy(),
+            self.timeline.key_anchor,
         )
+
+    def drop_draft_steps(self):
+        for stack in self.history, self.future:
+            stack[:] = [entry for entry in stack if not isinstance(entry, DraftStep)]
+        self.set_busy_controls()
 
     def begin_change(self):
         if self.edit is not None and self.before is None:
             self.before = self.snapshot()
+            self.draft_before = self.crop_panel.draft
+            self.draft_touched = False
 
     def end_change(self):
         if self.before is None:
             return
         before, self.before = self.before, None
-        if before[0] != self.edit or before[1] != self.timeline.selection:
-            self.history = [*self.history[-99:], before]
-            self.future.clear()
-            self.set_busy_controls()
+        if self.draft_touched and self.crop_panel.draft and self.crop_panel.draft != self.draft_before:
+            before = DraftStep(self.draft_before, self.crop_panel.draft)
+        elif before[0] == self.edit and before[1] == self.timeline.selection:
+            return
+        self.history = [*self.history[-99:], before]
+        self.future.clear()
+        self.set_busy_controls()
 
     @contextmanager
     def changing(self):
@@ -1511,6 +1560,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def focus_section(self, index):
+        self.timeline.clear_key_selection()
         self.preview_mode = None
         self.timeline.active = index
         self.tabs.setCurrentIndex(0)
@@ -1643,6 +1693,16 @@ class MainWindow(QMainWindow):
         # The item model must finish the drop before its items are rebuilt.
         QTimer.singleShot(0, self.update_edit)
 
+    def delete_selected(self):
+        if self.timeline.drag or not self.edit:
+            return
+        if self.timeline.selected_keys:
+            self.crop_panel.remove(self.timeline.selected_keys.copy())
+        elif not self.timeline.key_mode:
+            self.cut_selection()
+        else:
+            self.statusBar().showMessage('Select a key or click the timeline to edit a range.', 3000)
+
     def cut_selection(self):
         if self.edit:
             with self.changing():
@@ -1670,14 +1730,26 @@ class MainWindow(QMainWindow):
     def restore_snapshot(self, source, destination):
         if not source or self.before is not None or self.timeline.drag:
             return
-        destination.append(self.snapshot())
-        self.crop_panel.draft = None
-        self.edit, selection, self.timeline.active, scope = source.pop()
+        if isinstance(source[-1], DraftStep):
+            step = source.pop()
+            destination.append(step)
+            self.crop_panel.draft = step.before if source is self.history else step.after
+            self.crop_panel.sync(self.cursor_time())
+            self.set_busy_controls()
+            return
+        previous = self.snapshot()
+        destination.append(previous)
+        self.edit, selection, self.timeline.active, scope, selected, anchor = source.pop()
+        self.timeline.selected_keys = selected
+        self.timeline.key_anchor = anchor
+        self.timeline.key_mode = bool(selected) or bool(previous[4])
         self.preview_mode = None
         self.set_selection(*selection)
         self.update_edit()
         self.scope.setCurrentIndex(scope)
         self.refresh_adjustments()
+        if anchor in selected and anchor in self.timeline.keys and previous[5] != anchor:
+            self.jump_highlight(anchor[1])
 
     def undo(self):
         self.restore_snapshot(self.history, self.future)
@@ -1686,6 +1758,7 @@ class MainWindow(QMainWindow):
         self.restore_snapshot(self.future, self.history)
 
     def pick_section(self, index):
+        self.timeline.clear_key_selection()
         with self.changing():
             self.timeline.active = index
             self.selection_changed(*self.timeline.sections[index])

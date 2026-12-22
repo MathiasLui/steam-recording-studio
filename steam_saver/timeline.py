@@ -48,6 +48,7 @@ class Timeline(QWidget):
         self.keys = []
         self.selected_keys = set()
         self.key_anchor = None
+        self.key_mode = False
         self.names = []
         self.active = -1
         self.markers = []
@@ -80,8 +81,18 @@ class Timeline(QWidget):
         self.update()
 
     def set_keys(self, sections):
-        self.keys = sorted(((s.uid, k[0]) for s in sections for k in s.keys), key=lambda item: item[1])
+        self.keys = sorted(
+            ((s.uid, k[0]) for s in sections for k in s.editable_keys), key=lambda item: item[1]
+        )
         self.selected_keys.intersection_update(self.keys)
+        if self.key_anchor not in self.keys:
+            self.key_anchor = None
+        self.update()
+
+    def clear_key_selection(self):
+        self.key_mode = False
+        self.key_anchor = None
+        self.selected_keys.clear()
         self.update()
 
     def key_at(self, x, y):
@@ -278,6 +289,7 @@ class Timeline(QWidget):
             return
         key = self.key_at(x, y)
         if key and button in (Qt.LeftButton, Qt.RightButton):
+            self.key_mode = True
             if button == Qt.RightButton:
                 if key not in self.selected_keys:
                     self.selected_keys = {key}
@@ -297,7 +309,7 @@ class Timeline(QWidget):
                     self.keyPicked.emit(key, event.modifiers())
             self.update()
             return
-        self.selected_keys.clear()
+        self.clear_key_selection()
         action, index = self.hit(x, y)
         if button == Qt.RightButton:
             if index >= 0:

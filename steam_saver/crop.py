@@ -27,6 +27,7 @@ class CropPanel(QWidget):
         canvas = window.video.canvas
         canvas.cropStart.connect(self.begin)
         self.draft = None
+        self.draft_location = None
         canvas.cropChange.connect(self.set_frame)
         window.timeline.keyPicked.connect(self.pick_key)
         window.timeline.keyMenu.connect(self.key_menu)
@@ -67,6 +68,8 @@ class CropPanel(QWidget):
             control = QPushButton(title)
             control.clicked.connect(fn)
             row.addWidget(control)
+        self.center_button = row.itemAt(0).widget()
+        self.size_button = row.itemAt(1).widget()
         options.addLayout(row)
         self.keys = QWidget()
         options.addWidget(self.keys)
@@ -103,8 +106,14 @@ class CropPanel(QWidget):
     def full_size(self):
         self.set_frame(*self.window.video.canvas.crop[:2], 1.0)
 
+    def forget_draft(self):
+        if self.draft_location is not None:
+            self.draft = None
+            self.draft_location = None
+            self.window.drop_draft_steps()
+
     def cancel_draft(self):
-        self.draft = None
+        self.forget_draft()
         self.sync(self.window.cursor_time())
 
     def target(self):
@@ -144,36 +153,46 @@ class CropPanel(QWidget):
 
     def context(self, t):
         w = self.window
-        clip = self.target() or w.edit.at(t)
-        if not clip or not clip.start <= t < clip.end:
+        clip = w.edit.at(t)
+        if not clip:
             return None, t, None
-        t = max(clip.start, self.frame_time(t))
-        key = min(clip.keys, key=lambda k: abs(k[0] - t), default=None)
-        if key and abs(key[0] - t) < 0.51 / w.fps:
+        # Resolve explicit jumps before rounding the player position to a frame.
+        keys = clip.editable_keys
+        frame = max(clip.start, self.frame_time(t))
+        key = min(keys, key=lambda k: abs(k[0] - t), default=None)
+        if key and abs(key[0] - t) < 1e-6:
             return clip, key[0], key
-        return clip, t, None
+        key = min(keys, key=lambda k: abs(k[0] - frame), default=None)
+        if key and abs(key[0] - frame) < 0.51 / w.fps:
+            return clip, key[0], key
+        return clip, frame, None
+
+    def neighbor(self, t, direction):
+        keys = self.window.timeline.keys
+        order = keys if direction > 0 else reversed(keys)
+        return next((k for k in order if (k[1] - t) * direction > 1e-7), None)
 
     def navigate(self, direction):
         w = self.window
-        t = self.context(w.cursor_time())[1]
-        times = [
-            k[1]
-            for k in w.timeline.keys
-            if (k[1] - t) * direction > 0.5 / w.fps and (not self.target() or k[0] == self.target().uid)
-        ]
-        if times:
-            w.jump_highlight(min(times) if direction > 0 else max(times))
+        key = self.neighbor(self.context(w.cursor_time())[1], direction)
+        if key:
+            w.timeline.selected_keys = {key}
+            w.timeline.key_anchor = key
+            self.pick_key(key, Qt.NoModifier)
 
     def pick_key(self, key, modifiers):
         w = self.window
         i = next((i for i, c in enumerate(w.edit.sections) if c.uid == key[0]), None)
         if i is None:
             return
-        w.pick_section(i)
+        w.timeline.key_mode = True
+        w.timeline.active = i
+        w.tabs.setCurrentIndex(0)
+        w.cuts_list.setCurrentRow(i)
         w.scope.setCurrentIndex(i + 1)
         w.inspector.setCurrentIndex(1)
-        self.editing.setChecked(True)
         w.jump_highlight(key[1])
+        self.editing.setChecked(True)
         self.sync(key[1])
 
     def intervals(self, selected):
@@ -241,11 +260,13 @@ class CropPanel(QWidget):
             target = self.target()
             clip, t, key = self.context(t)
             inside = not target or bool(clip)
-            self.options.setEnabled(inside)
+            # Navigation remains available even when the playhead is in a gap.
+            for control in self.zoom, self.center_button, self.size_button:
+                control.setEnabled(inside)
             if clip:
                 frame = clip.framing(t, edit.crop)
-            if self.draft and (not clip or self.draft[:2] != (clip.uid, t)):
-                self.draft = None
+            if self.draft_location is not None and (not clip or self.draft_location != (clip.uid, t)):
+                self.forget_draft()
             if self.draft:
                 frame = self.draft[2]
             self.hint.setText(
@@ -261,9 +282,8 @@ class CropPanel(QWidget):
             self.key.setEnabled(bool(clip and (not key or self.draft)))
             self.delete.setEnabled(bool(key))
             self.discard.setVisible(bool(self.draft))
-            times = [k[1] for k in w.timeline.keys if not target or k[0] == target.uid]
-            self.previous.setEnabled(any(v < t - 0.5 / w.fps for v in times))
-            self.next.setEnabled(any(v > t + 0.5 / w.fps for v in times))
+            self.previous.setEnabled(self.neighbor(t, -1) is not None)
+            self.next.setEnabled(self.neighbor(t, 1) is not None)
             index = clip.keys.index(key) if key else -1
             outgoing = key and index + 1 < len(clip.keys)
             self.ease.setVisible(bool(outgoing))
@@ -271,7 +291,7 @@ class CropPanel(QWidget):
                 self.ease.setCurrentIndex(self.ease.findData(clip.curve(index)[0]))
             if clip:
                 title = w.section_title(edit.sections.index(clip))
-                info = f'{title} · {len(clip.keys)} keys'
+                info = f'{title} · {len(clip.editable_keys)} keys'
                 if self.draft:
                     info += '\nUnsaved framing. Apply before moving away.'
                 if outgoing:
@@ -280,7 +300,7 @@ class CropPanel(QWidget):
                 info = 'Move to kept footage to add a key.'
             self.key_info.setText(info)
         else:
-            self.draft = None
+            self.forget_draft()
         switch = bool(canvas.crop) != enabled
         if canvas.crop != frame or canvas.edit_crop != editing:
             canvas.crop = frame
@@ -306,8 +326,11 @@ class CropPanel(QWidget):
         left, top, bw, bh = portrait_box(width, height, (x, y, size))
         frame = ((left + bw / 2) / width, (top + bh / 2) / height, size)
         if clip and (clip.keys or (not self.target() and clip.crop)):
-            self.draft = (clip.uid, t, frame)
-            self.sync(w.cursor_time())
+            with w.changing():
+                self.draft_location = (clip.uid, t)
+                w.draft_touched = True
+                self.draft = (clip.uid, t, frame)
+                self.sync(w.cursor_time())
             return
         with w.changing():
             if self.target():
@@ -337,7 +360,8 @@ class CropPanel(QWidget):
                 else clip.framing(t, w.edit.crop)
             )
             clip.put_key(t, frame)
-            self.draft = None
+            self.forget_draft()
+            w.timeline.key_mode = True
             w.timeline.selected_keys = {(clip.uid, t)}
             w.timeline.key_anchor = (clip.uid, t)
             self.changed()
@@ -354,7 +378,7 @@ class CropPanel(QWidget):
                 for i in reversed(range(len(clip.keys))):
                     if (clip.uid, clip.keys[i][0]) in selection:
                         clip.remove_key(i)
-            self.draft = None
+            self.forget_draft()
             self.changed()
 
     def clear(self):
@@ -366,5 +390,5 @@ class CropPanel(QWidget):
                 clip.crop = None
             else:
                 self.window.edit.crop = (0.5, 0.5, 1.0)
-            self.draft = None
+            self.forget_draft()
             self.changed()
