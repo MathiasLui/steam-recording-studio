@@ -315,7 +315,10 @@ class Viewer(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fullscreen_button.move(12, max(0, self.height() - 42))
+        button = self.fullscreen_button
+        button.move(
+            max(0, self.width() - button.width() - 12), max(0, self.height() - button.height() - 12)
+        )
 
     def show_overlay(self):
         if self.fullscreen_button.isHidden():

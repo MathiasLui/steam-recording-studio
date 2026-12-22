@@ -77,11 +77,19 @@ def exercise(window):
     window.highlight(-1)
     yield lambda: not window.switching and abs(window.source_position() - 5) < 0.065
     assert window.player.PlaybackState.PlayingState not in states
+
+    def check_overlay():
+        rect = window.video.fullscreen_button.geometry()
+        assert window.video.rect().right() - rect.right() == 12
+        assert window.video.rect().bottom() - rect.bottom() == 12
+
     QTest.mouseMove(window.video.native, QPoint(40, 40))
     yield lambda: window.video.fullscreen_button.isVisible()
+    check_overlay()
     window.video.fullscreen_button.click()
     yield lambda: window.isFullScreen()
     assert window.pages.currentWidget() is window.video
+    check_overlay()
     QTest.keyClick(window, Qt.Key_Escape)
     yield lambda: not window.isFullScreen()
     assert window.video_layout.indexOf(window.video) >= 0

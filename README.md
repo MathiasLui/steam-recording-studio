@@ -106,7 +106,7 @@ Webhook URLs grant posting access. Keep them out of screenshots and issue report
 
 ## Picture and preview
 
-Move the pointer over the video and click the bottom-left fullscreen button, or press **F11**. Press **Esc** to return to the editor.
+Move the pointer over the video and click the bottom-right fullscreen button, or press **F11**. Press **Esc** to return to the editor.
 
 Open **Color** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
 
