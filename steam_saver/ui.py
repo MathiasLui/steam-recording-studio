@@ -24,7 +24,7 @@ from PySide6.QtCore import (
     QUrl,
     Signal,
 )
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -72,6 +72,7 @@ from .media import (
     quality_sample,
 )
 from .session import fingerprint, restore
+from .share import ShareDialog
 from .shortcuts import ShortcutDialog, register
 from .silence import SilenceDialog
 from .timeline import GOLD, PURPLE, Overview, Timeline
@@ -2159,18 +2160,9 @@ class MainWindow(QMainWindow):
                 self.default_name()
             self.task_label.setText(f'Saved {result.stat().st_size / 1e6:,.2f} MB · {result.name}')
             self.statusBar().showMessage('Export complete: ' + str(result))
-            box = QMessageBox(self)
-            box.setWindowTitle('Export complete')
-            box.setText('Your edited MP4 is ready.')
-            box.setInformativeText(str(result))
-            open_button = box.addButton('Play video', QMessageBox.ButtonRole.ActionRole)
-            folder_button = box.addButton('Open folder', QMessageBox.ButtonRole.ActionRole)
-            box.addButton(QMessageBox.StandardButton.Close)
-            box.exec()
-            if box.clickedButton() == open_button:
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(result)))
-            elif box.clickedButton() == folder_button:
-                open_folder(result.parent)
+            dialog = ShareDialog(self, result)
+            dialog.exec()
+            dialog.deleteLater()
 
         def fail(message):
             self.end_task()
