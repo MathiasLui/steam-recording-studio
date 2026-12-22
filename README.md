@@ -1,6 +1,6 @@
 # Steam Recording Studio
 
-A desktop editor for Steam Game Recording. Open a background recording, pick the moments worth saving, and export them as one MP4. Everything runs locally. The editor reads Steam's original files and keeps edits separately.
+A desktop editor for Steam Game Recording. Open a background recording, pick the moments worth saving, and export them as one MP4. Editing and export work offline. You can optionally post a finished clip to Discord or Fluxer. The editor reads Steam's original files and keeps edits separately.
 
 **This project is 100% vibe coded.** It was built with Codex. It's an independent project with no affiliation with Valve.
 
@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.2.0-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.3.0-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.2.0-linux-x86_64.run
+bash Steam-Recording-Studio-v0.3.0-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -34,23 +34,39 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 
 ## Tested environments
 
-- **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. Automated tests also cover PySide6 6.10.2 and the downloadable FFmpeg 6.0.
+- **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The 0.3.0 checks used generated footage with both the system tools and PySide6 6.10.2 with the downloadable FFmpeg 6.0. They included upgrading the Linux installer from 0.2.0, validating its desktop entry and icon, and uninstalling.
 - **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. Testing on a Windows desktop with a real Steam library is still needed.
 
 ## Make a clip
 
 1. Choose a recording. If the library is empty, click **+** above the search box and select a recording directory. The app looks for Steam DASH manifests and their matching audio and video fragments.
 2. Scrub on the blue track. Press **I** at the start of a moment and **O** at the end, or Shift+drag a range. The cyan bar shows your selection.
-3. Choose **Keep only** for your first clip. Select another moment and choose **Add section**. **Remove section** cuts out the selected time. The green track shows exactly what will be exported, in chronological order.
+3. Choose **Keep only** for your first clip. Select another moment and choose **Add section**. **Remove section** cuts out the selected time. The green track shows kept footage in source order. The **Kept** list sets the export order.
 4. Click a green section to reveal its grips. Drag its body to move it, or drag either grip to trim it. Hold Shift for finer control. The inner edge marks the boundary. A thumbnail appears while you drag.
 5. Use **Play edit** to check the joins. The **Excluded** tab lets you preview a join or restore a gap. **Reset edit** asks for confirmation before restoring the entire recording. You can undo it.
 6. Choose the export settings, check the destination and filename under **Save to**, then click **Export MP4**. Existing files are never overwritten.
 
 Steam can reclaim older footage while background recording is active. Stop the game before exporting important footage. Saving an edit does not preserve the underlying video.
 
+## Edit sections
+
+The recording starts fully kept. Press **C** inside a green section to split it at the playhead. To rename a section, double-click it in the list or timeline, use its right-click menu, or select it and press **F2**.
+
+- **Add section** fills only uncovered time. If you already kept 10–20 seconds and select 15–30, the new section covers 20–30. Touching sections stay separate and cannot overlap.
+- Hold **Shift** to change the button to **Extend section**. In the example above this gives one section from 10–30. Extending across a gap merges the sections on both sides. You can also right-click a section to merge it with a neighbor. If settings differ, choose which to keep.
+- Drag items in **Kept** to rearrange playback and export. New sections start in chronological order until you reorder the list. Further additions go at the end.
+- Select a kept section and use the speed and audio menus below the list. **Keep pitch**, **Shift pitch** and **Mute** apply to that section. At 0.5×, ten seconds take twenty seconds in the export. The speed control beside the player affects monitoring only. Pitch changes in live playback depend on Qt support.
+- **Undo** and **Redo** cover range edits, names, order, framing, section speed and silence cuts.
+
+### Review silence
+
+Choose an audio track and wait for its waveform to appear in the scrub lane. **Silence** lists quiet stretches in kept footage. Adjust the peak threshold and minimum length, then click a result or use the arrows to jump. A higher threshold includes louder sounds. Select multiple results with Ctrl or Shift and remove the selected stretches, or remove all results. One undo restores every section affected by that operation. Quiet gameplay can be intentional, so check the results before cutting.
+
 ## Fit an upload limit
 
 For a 20 MB upload, select **Rate control → File size limit** and enter **20.00 MB**. The editor counts only kept footage and reserves room for audio and MP4 overhead. It uses two-pass H.264 encoding for each section, checks the finished file against 20,000,000 bytes, and retries up to twice at lower bitrates if necessary. It reports an error if it can't stay below the limit.
+
+Choose **Platform** and **File preset** for [Discord upload targets](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ), [Nitro Classic](https://support.discord.com/hc/en-us/articles/115000435108-What-are-Nitro-Nitro-Basic), older Discord limits, or [Fluxer Free and Plutonium](https://fluxer.app/plutonium). You can type a custom limit. Below 1 MB the wheel adjusts it by 0.1 MB. Channel, webhook and self-hosted limits may differ from account limits.
 
 Choose a slower encoder preset if you can spare the time. For longer clips, a lower resolution can reduce visible compression artifacts. Shortening the edit gives each remaining second more of the available bitrate.
 
@@ -60,13 +76,23 @@ Choose a slower encoder preset if you can spare the time. For longer clips, a lo
 | Target bitrate | Set the video rate in Mb/s. The size estimate includes the selected audio track. Actual size can vary. |
 | File size limit | Set a strict cap in decimal MB. The editor calculates a video rate and adjusts AAC to 64, 128 or 192 kb/s if audio is enabled. |
 
-The editor exports one audio track or silent video. Resolution presets preserve aspect ratio and never upscale. Joining several sections can temporarily require about twice the final file size in the destination folder.
+The editor exports one audio track or silent video. Resolution presets cap the output height at the source height. Zooming a portrait crop enlarges the selected detail. Joining several sections can temporarily require about twice the final file size in the destination folder.
+
+## Share an export
+
+Drag the MP4 from the completion window into a chat, choose **Copy file** and paste it, or open its folder. Clipboard support varies by desktop and chat client.
+
+For a channel you manage, expand **Post to Discord or Fluxer**, choose the service and paste its HTTPS webhook URL. Check the hostname, especially for self-hosted Fluxer. **Review** contacts that server to retrieve the webhook name and channel ID. Verify the destination, file and size before approving each upload. The app keeps the masked address in memory for the session and leaves the MP4 on disk even if the transfer fails. If the connection drops, check the channel before trying again.
+
+Webhook URLs grant posting access. Keep them out of screenshots and issue reports. See the [Discord webhook reference](https://docs.discord.com/developers/resources/webhook) and [Fluxer HTTP API](https://docs.fluxer.com/http-api/).
 
 ## Picture and preview
 
-Open **Image adjustments** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
+Open **Image and crop** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
 
-Overrides follow a section when you move or trim it. Splitting a section copies its settings to both halves. Overlapping sections merge. A dragged section takes priority when merging, otherwise the section with the most overlap supplies the settings.
+Enable **Vertical 9:16** to use a single portrait canvas across the export. In **Frame crop**, drag the picture to position the frame and adjust the crop zoom slider. Choose **Entire recording** to set the default or choose a section to override it.
+
+To animate a section, place the playhead, frame the first shot and click **Add key**. Move to a second time and drag or zoom to add the next key automatically. Framing interpolates between keys. Use the arrows to revisit keys, **Remove key** to drop one and **Use global crop** to remove a section's crop path. Click **Done framing** to see the result. Motion is set manually. A split, trim or silence cut preserves the remaining camera movement.
 
 **Compare export quality** opens fullscreen and encodes a temporary sample near the playhead. Drag the divider to compare frames, or play the encoded sample. Press **F11** to switch between fullscreen and windowed mode. **Esc** cancels preparation or closes the comparison. Zoom and pan affect only the view.
 
@@ -83,13 +109,15 @@ Press **F1** to search the full list by action or key.
 | Change speed | [ / ], − / + or Ctrl+wheel over the video |
 | Set selection start or end | I / O |
 | Keep only, add, remove | Ctrl+K / A / X |
+| Split at playhead / rename | C / F2 |
+| Extend or merge | Shift+A |
 | Play selection or edit | P / Shift+P |
 | Undo or redo | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
 | Zoom or pan the timeline | Wheel / Shift+wheel |
 | Zoom, pan, fit the picture | Wheel, drag, double-click |
 | Compare quality or export | Ctrl+P / Ctrl+E |
 
-Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol or use the highlight arrows to jump and pause.
+Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol to jump and pause. The arrows skip screenshots unless **Screenshots** is checked. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
 
 The slim bar above the ruler shows which part of the recording is visible. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
 
@@ -97,7 +125,9 @@ The slim bar above the ruler shows which part of the recording is visible. Drag 
 
 The editor searches common native, Flatpak and Snap Steam locations on Linux, and the Steam registry entry and common install folders on Windows. Set `STEAM_PATH` to point to a different Steam installation. Use `--folder` to add a recording directory, `--list` to inspect discovery results, or `--check` to check dependencies.
 
-Edits and settings are JSON files in `$XDG_CONFIG_HOME/steam-recording-studio` (usually `~/.config/steam-recording-studio`) on Linux and `%APPDATA%\steam-recording-studio` on Windows. Use `--state-dir` to choose another location. Undo history is local to the open recording. Old edits are ignored if Steam removes footage from the beginning and the timeline origin changes.
+Edits and settings are JSON files in `$XDG_CONFIG_HOME/steam-recording-studio` (usually `~/.config/steam-recording-studio`) on Linux and `%APPDATA%\steam-recording-studio` on Windows. Use `--state-dir` to choose another location. Undo history is local to the open recording. When you reopen a recording, choose whether to resume the saved edit or start with the entire recording. Resume restores the playhead paused, selection, zoom, audio track, sections and settings. If Steam only appended footage, the new material appears as a final section.
+
+The editor compares the timeline origin and fragment names, start times, sizes, file IDs and timestamps for every track. This metadata check avoids rereading gigabytes of video. If footage was removed, replaced or cannot be verified, the editor opens without applying old cuts. Older saves without fragment metadata are also treated as unverified. Look for an `.unverified-*.json` backup alongside the edit.
 
 For seeking, the editor temporarily remuxes about a minute of source fragments at a time without re-encoding them. Large jumps may take a moment. Frame stepping uses presentation timestamps when available. If Steam has deleted fragments in the middle of a recording, the editor reports the gap and skips that recording.
 
@@ -121,14 +151,14 @@ python -m unittest discover -s tests -v
 QT_QPA_PLATFORM=offscreen python tests/smoke_ui.py
 ```
 
-The tests generate their own footage in temporary directories. The GUI smoke test exercises playback, section editing, undo and redo, image adjustments, and fullscreen comparison. Qt Multimedia may require access to a desktop audio service even with muted playback.
+The tests generate their own footage in temporary directories. The GUI smoke test exercises playback, section editing, undo and redo, image adjustments, portrait keyframes, silence review, restoring sessions, fullscreen comparison and an actual capped export. Webhook tests use simulated responses. Qt Multimedia may require access to a desktop audio service even with muted playback.
 
 When reporting an issue, include the operating system, Python, PySide6 and FFmpeg versions, and the steps to reproduce it. Review logs and screenshots for private paths or account identifiers before sharing them.
 
 ## Build and release
 
 - For a test build, open **Actions → Build installers → Run workflow**, select a branch and download the **installers** artifact after the checks pass. The workflow file must be on the default branch for manual runs. Manual builds do not publish a release.
-- To publish, set `__version__` in `steam_saver/__init__.py`, commit it and push a matching version tag such as `v0.2.0`. A mismatched tag fails the build. After the Linux and Windows checks pass, the workflow creates a GitHub Release with both installers and SHA-256 checksums.
+- To publish, set `__version__` in `steam_saver/__init__.py`, commit it and push a matching version tag such as `v0.3.0`. A mismatched tag fails the build. After the Linux and Windows checks pass, the workflow creates a GitHub Release with both installers and SHA-256 checksums.
 
 For local builds, use a Linux x86-64 build host with Python 3.13, NSIS and the desktop libraries listed in [the workflow](.github/workflows/release.yml). Build Linux packages on the oldest distribution you intend to support. The local build inherits the build host's glibc requirements.
 
