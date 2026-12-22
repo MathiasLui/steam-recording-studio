@@ -67,6 +67,7 @@ from .media import (
     prepare_playback_window,
     quality_sample,
 )
+from .session import fingerprint, restore
 from .shortcuts import ShortcutDialog, register
 from .timeline import GOLD, PURPLE, Overview, Timeline
 from .viewer import QualityDialog, Viewer
@@ -208,6 +209,7 @@ class MainWindow(QMainWindow):
             prefix='steam-recording-studio-', ignore_cleanup_errors=True
         )
         self.recordings = []
+        self.seen = set()
         self.recording = None
         self.edit = None
         self.playlist = None
@@ -709,6 +711,19 @@ class MainWindow(QMainWindow):
                 + (f' · {len(errors)} unreadable (see Shortcuts)' if errors else '')
             )
             self.scan_errors = errors
+            last = self.config.get('last_recording')
+            if last and not any(r.key == last for r in self.recordings):
+                self.statusBar().showMessage(
+                    'The last recording is missing. Its edits were not applied.'
+                )
+                if self.recording and self.recording.key == last:
+                    self.player.stop()
+                    self.playlist = None
+                    self.set_busy_controls()
+                    self.notice.setText('Recording no longer available. Select another recording.')
+                    self.notice.show()
+                    if self.library.count():
+                        self.library.setCurrentRow(0)
 
         def fail(message):
             self.refresh.setEnabled(True)
@@ -717,7 +732,7 @@ class MainWindow(QMainWindow):
         self.start_job(lambda _: discover(self.extra), complete, fail)
 
     def filter_library(self):
-        previous = self.recording.key if self.recording else None
+        previous = self.recording.key if self.recording else self.config.get('last_recording')
         self.library.blockSignals(True)
         self.library.clear()
         selected = None
@@ -796,37 +811,52 @@ class MainWindow(QMainWindow):
         self.notice.show()
         self.set_busy_controls()
 
-        def ready(fps):
+        def ready(data):
             if generation != self.generation:
                 return
+            fps, self.stamp = data
             self.fps = fps if fps > 0 else 60
             self.timeline.frame = 1 / self.fps
-            self.timeline.setEnabled(True)
+            view = {}
             self.edit = Edit(recording.duration)
             try:
                 saved = json.loads(self.edit_path().read_text(encoding='utf-8'))
-                if abs(saved.get('source_offset', -1) - recording.source_offset) < 0.05:
-                    self.edit = Edit.from_dict(recording.duration, saved)
-            except (OSError, ValueError, TypeError):
+                restored, state = restore(saved, self.stamp, recording.duration)
+                added = recording.duration - saved['duration'] >= 0.001
+                if (recording.key in self.seen and not added) or self.ask_restore(added):
+                    self.edit, view = restored, state
+            except FileNotFoundError:
                 pass
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                recording.warnings.append(
+                    'Footage changed or the saved edit could not be verified. Opened without cuts.'
+                )
+            self.config['last_recording'] = recording.key
+            self.seen.add(recording.key)
+            self.timeline.setEnabled(True)
+            self.timeline.active = view.get('active', -1)
             self.timeline.duration = max(0.001, recording.duration)
-            self.timeline.zoom = 1
-            self.timeline.offset = 0
+            self.timeline.zoom = max(1, view.get('zoom', 1))
+            self.timeline.offset = max(
+                0, min(recording.duration - self.timeline.span, view.get('offset', 0))
+            )
             self.timeline.markers = [m for m in recording.markers if m[0] <= recording.duration]
-            self.timeline.position = 0
+            self.timeline.position = view.get('position', 0)
             self.adjust_panel.setEnabled(True)
-            self.set_selection(0, recording.duration)
+            self.set_selection(*view.get('selection', (0, recording.duration)))
             self.audio_tracks.blockSignals(True)
             self.audio_tracks.clear()
             for idx, track in enumerate(t for t in recording.tracks if t.kind == 'audio'):
                 self.audio_tracks.addItem(f'Track {idx + 1} · {track.codec}', idx)
             self.audio_tracks.addItem('No audio', -1)
-            self.audio_tracks.setCurrentIndex(0)
+            self.audio_tracks.setCurrentIndex(max(0, self.audio_tracks.findData(view.get('track', 0))))
             self.audio_tracks.blockSignals(False)
-            self.make_playlist()
+            self.make_playlist(self.timeline.position)
             self.update_edit()
             self.overview.update()
-            self.clock.setText(f'00:00:00.000 / {timecode(recording.duration)}')
+            self.clock.setText(
+                f'{timecode(self.timeline.position, True)} / {timecode(recording.duration)}'
+            )
             self.meta.setText(
                 f'{recording.date:%d %b %Y · %H:%M}    /    {recording.video.height}p   ≈{self.fps:.0f} fps'
             )
@@ -840,9 +870,27 @@ class MainWindow(QMainWindow):
             self.notice.setVisible(bool(notice))
             self.set_busy_controls()
 
-        self.start_job(lambda _: inspect_recording(recording), ready)
+        self.start_job(lambda _: (inspect_recording(recording), fingerprint(recording)), ready)
 
-    def make_playlist(self):
+    def ask_restore(self, added):
+        box = QMessageBox(self)
+        box.setWindowTitle('Resume editing')
+        box.setText(f'Restore the last edit for {self.recording.game}?')
+        box.setInformativeText(
+            'New footage will be added after your kept sections.'
+            if added
+            else 'Starting with the full recording will replace your saved edit.'
+        )
+        resume = box.addButton(
+            'Restore and include new footage' if added else 'Restore edit', QMessageBox.AcceptRole
+        )
+        whole = box.addButton('Use full recording', QMessageBox.DestructiveRole)
+        box.setDefaultButton(resume)
+        box.setEscapeButton(resume)
+        box.exec()
+        return box.clickedButton() != whole
+
+    def make_playlist(self, position=0):
         self.playlist = Playlist(
             self.recording,
             Path(self.temp.name) / f'playback-{self.generation}-{self.audio_tracks.currentData()}',
@@ -854,15 +902,14 @@ class MainWindow(QMainWindow):
         self.current_window = None
         self.window_offset = 0
         self.window_end = 0
-        self.request_window(0, False)
+        self.request_window(position, False)
 
     def change_audio(self):
         if not self.recording or not self.playlist or self.runner:
             return
         position = self.source_position()
         self.player.pause()
-        self.make_playlist()
-        self.request_window(position, False)
+        self.make_playlist(position)
         self.settings_changed()
 
     def media_status(self, status):
@@ -1768,7 +1815,19 @@ class MainWindow(QMainWindow):
         if not self.recording or not self.edit:
             return
         self.write_json(
-            self.edit_path(), dict(self.edit.to_dict(), source_offset=self.recording.source_offset)
+            self.edit_path(),
+            dict(
+                self.edit.to_dict(),
+                fragments=self.stamp,
+                view={
+                    'selection': self.timeline.selection,
+                    'position': max(0, min(self.edit.duration, self.timeline.position)),
+                    'active': self.timeline.active,
+                    'track': self.audio_tracks.currentData(),
+                    'zoom': self.timeline.zoom,
+                    'offset': self.timeline.offset,
+                },
+            ),
         )
 
     def write_json(self, path, data):
