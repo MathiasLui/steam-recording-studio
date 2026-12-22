@@ -54,6 +54,35 @@ class InteractionTests(unittest.TestCase):
             QTest.mouseClick(t, Qt.LeftButton, modifier, QPoint(round(t.x(time)), OUTPUT + 23))
             self.assertEqual(len(t.selected_keys), count)
 
+    def test_section_and_key_drags(self):
+        from steam_saver.edit import Section
+
+        t = self.timeline
+        t.frame = 0.05
+        clip = Section(10, 20, keys=[(v, 0.5, 0.5, 1) for v in (10, 12, 16, 20)])
+        t.set_keys([clip])
+        self.assertEqual(len(t.keys), 3)
+        p = QPoint(round(t.x(15)), OUTPUT + 5)
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, p)
+        QTest.mouseMove(t, p + QPoint(40, 0))
+        self.assertEqual([v for _, v in t.keys], [14, 16, 20])
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, p + QPoint(40, 0))
+        t.sections[0] = clip.bounds
+        t.set_keys([clip])
+        p = QPoint(round(t.x(12)), OUTPUT + 23)
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, p)
+        dest = QPointF(p + QPoint(20, 0))
+        self.app.sendEvent(
+            t,
+            QMouseEvent(
+                QEvent.MouseMove, dest, t.mapToGlobal(dest), Qt.NoButton, Qt.LeftButton, Qt.ShiftModifier
+            ),
+        )
+        self.assertAlmostEqual(t.keys[1][1], 12.2)
+        QTest.mouseMove(t, p + QPoint(120, 0))
+        self.assertAlmostEqual(t.keys[1][1], 15.95)
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, p + QPoint(120, 0))
+
     def test_crop_resize_and_axis_lock(self):
         canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
         canvas.resize(668, 388)

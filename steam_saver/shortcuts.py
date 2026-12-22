@@ -51,6 +51,7 @@ def register(window):
             ('Scrub the blue track', ('Click or drag',), None),
             ('Select a new range on the timeline', ('Shift+Drag',), None),
             ('Move a selection or kept section', ('Drag body',), None),
+            ('Move crop keys', ('Drag diamond', 'Shift for fine control'), None),
             ('Select a range of crop keys', ('Shift+click',), None),
             ('Toggle a crop key', ('Ctrl+click',), None),
             ('Edit crop easing', ('Right-click key',), None),

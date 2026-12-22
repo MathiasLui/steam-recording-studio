@@ -283,6 +283,19 @@ def exercise(window):
     assert window.edit.sections[0].curve(0)[0] == 'linear'
     window.redo()
     assert window.edit.sections[0].curve(0)[0] == 'both'
+    timeline.fit_kept()
+    pos = QPoint(round(timeline.x(22)), OUTPUT + 23)
+    QTest.mousePress(timeline, Qt.LeftButton, Qt.NoModifier, pos)
+    QTest.mouseMove(timeline, pos + QPoint(45, 0))
+    QTest.mouseRelease(timeline, Qt.LeftButton, Qt.NoModifier, pos + QPoint(45, 0))
+    moved_key = timeline.keys[-1]
+    assert moved_key[1] > 22 and moved_key[1] == window.edit.sections[0].keys[-1][0]
+    window.undo()
+    assert timeline.keys[-1][1] == 22 and window.cursor_time() == 22
+    window.redo()
+    assert timeline.keys[-1] == moved_key and window.cursor_time() == moved_key[1]
+    window.undo()
+    timeline.set_zoom(1)
     window.split_section()
     assert len(timeline.keys) == 2 and timeline.keys[-1][0] == window.edit.sections[1].uid
     window.jump_highlight(9.98)

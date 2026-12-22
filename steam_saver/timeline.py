@@ -21,6 +21,7 @@ HEIGHT = 32
 
 class Timeline(QWidget):
     keyPicked = Signal(object, object)
+    keysMoved = Signal(object, object)
     keyMenu = Signal(object, object)
     rename = Signal(int)
     menu = Signal(int, object)
@@ -46,6 +47,7 @@ class Timeline(QWidget):
         self.wave_cache = None
         self.sections = []
         self.keys = []
+        self.key_clips = []
         self.selected_keys = set()
         self.key_anchor = None
         self.key_mode = False
@@ -81,6 +83,7 @@ class Timeline(QWidget):
         self.update()
 
     def set_keys(self, sections):
+        self.key_clips = [(s.uid, s.start, s.end) for s in sections]
         self.keys = sorted(
             ((s.uid, k[0]) for s in sections for k in s.editable_keys), key=lambda item: item[1]
         )
@@ -93,6 +96,52 @@ class Timeline(QWidget):
         self.key_mode = False
         self.key_anchor = None
         self.selected_keys.clear()
+        self.update()
+
+    def begin_key_drag(self, key, selected, x):
+        self.drag = 'key'
+        self.press_x = x
+        self.drag_key = key
+        self.moving_keys = selected
+        self.original_keys = self.keys.copy()
+        self.key_shift = 0
+        self.delta = 0
+        self.drag_started = False
+        self.low = -self.duration
+        self.high = self.duration
+        # The same delta moves every selected key, preserving order and easing.
+        bounds = {uid: (start, end) for uid, start, end in self.key_clips}
+        last = {}
+        for item in self.keys:
+            uid, t = item
+            start, end = bounds[uid]
+            previous = last.get(uid)
+            if item in selected:
+                left = start if not previous else previous[1] + self.frame
+                if previous not in selected:
+                    self.low = max(self.low, min(0, left - t))
+                self.high = min(self.high, max(0, end - self.frame - t))
+            elif previous in selected:
+                self.high = min(self.high, max(0, t - self.frame - previous[1]))
+            last[uid] = item
+
+    def move_keys(self, x, dt):
+        self.delta += dt
+        if not self.drag_started:
+            if abs(x - self.press_x) < 3:
+                return
+            self.drag_started = True
+            self.selected_keys = self.moving_keys.copy()
+            self.key_anchor = self.drag_key
+            self.editStarted.emit()
+            self.setCursor(Qt.ClosedHandCursor)
+        self.key_shift = max(self.low, min(self.high, round(self.delta / self.frame) * self.frame))
+        self.key_mapping = {key: (key[0], key[1] + self.key_shift) for key in self.moving_keys}
+        self.keys = [self.key_mapping.get(k, k) for k in self.original_keys]
+        self.selected_keys = set(self.key_mapping.values())
+        t = self.key_mapping[self.drag_key][1]
+        self.hint.emit(f'Crop key · {timecode(t, True)} · Hold Shift for fine control')
+        self.preview.emit(t, round(self.x(t)))
         self.update()
 
     def key_at(self, x, y):
@@ -296,6 +345,7 @@ class Timeline(QWidget):
                     self.key_anchor = key
                 self.keyMenu.emit(key, event.globalPosition().toPoint())
             else:
+                drag_set = self.selected_keys.copy() if key in self.selected_keys else {key}
                 if event.modifiers() & Qt.ShiftModifier and self.key_anchor in self.keys:
                     i, j = sorted((self.keys.index(key), self.keys.index(self.key_anchor)))
                     self.selected_keys = set(self.keys[i : j + 1])
@@ -307,6 +357,7 @@ class Timeline(QWidget):
                     self.key_anchor = key
                 if key in self.selected_keys:
                     self.keyPicked.emit(key, event.modifiers())
+                    self.begin_key_drag(key, drag_set, x)
             self.update()
             return
         self.clear_key_selection()
@@ -337,6 +388,7 @@ class Timeline(QWidget):
                 self.low = max((y for x, y in self.sections if y <= a), default=0)
                 self.high = min((x for x, y in self.sections if x >= b), default=self.duration)
                 self.sectionSelected.emit(index)
+                self.original_keys = self.keys.copy()
             self.setCursor(Qt.ClosedHandCursor)
             self.show_preview()
         elif button == Qt.LeftButton:
@@ -364,9 +416,9 @@ class Timeline(QWidget):
         if not self.drag:
             key = self.key_at(x, y)
             if key:
-                self.setCursor(Qt.PointingHandCursor)
+                self.setCursor(Qt.OpenHandCursor)
                 self.setToolTip(
-                    f'Crop key · {timecode(key[1], True)}\nClick to edit · Shift range · Ctrl toggle · Right-click for easing'
+                    f'Crop key · {timecode(key[1], True)}\nDrag to move · Shift range · Ctrl toggle · Right-click for easing'
                 )
                 return
             action, _ = self.hit(x, y)
@@ -397,6 +449,9 @@ class Timeline(QWidget):
             step = min(step * 0.5, min(step / 10, self.frame) * self.precision)
         dt = (x - self.last_x) * step
         self.last_x = x
+        if self.drag == 'key':
+            self.move_keys(x, dt)
+            return
         if self.drag == 'pan':
             self.offset = max(0, min(self.duration - self.span, self.offset - dt))
             self.viewChanged.emit()
@@ -423,6 +478,14 @@ class Timeline(QWidget):
         self.working = a, b
         if self.index >= 0:
             self.sections[self.index] = self.working
+            if self.index < len(self.key_clips):
+                uid = self.key_clips[self.index][0]
+                delta = a - self.original[0] if self.drag == 'move' else 0
+                self.keys = [
+                    (owner, t + delta) if owner == uid else (owner, t)
+                    for owner, t in self.original_keys
+                    if owner != uid or self.drag == 'move' or a <= t < b
+                ]
             self.viewChanged.emit()
         self.selectionChanged.emit(a, b)
         self.show_preview()
@@ -436,7 +499,10 @@ class Timeline(QWidget):
             self.finish_drag()
 
     def finish_drag(self):
-        if (
+        if self.drag == 'key':
+            if self.drag_started and self.key_shift:
+                self.keysMoved.emit(self.key_mapping, self.drag_key)
+        elif (
             self.drag not in ('select', 'seek', 'pan')
             and self.index >= 0
             and self.original != self.working

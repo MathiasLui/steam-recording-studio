@@ -31,6 +31,7 @@ class CropPanel(QWidget):
         canvas.cropChange.connect(self.set_frame)
         window.timeline.keyPicked.connect(self.pick_key)
         window.timeline.keyMenu.connect(self.key_menu)
+        window.timeline.keysMoved.connect(self.move_keys)
         canvas.cropEnd.connect(window.end_change)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -194,6 +195,19 @@ class CropPanel(QWidget):
         w.jump_highlight(key[1])
         self.editing.setChecked(True)
         self.sync(key[1])
+
+    def move_keys(self, mapping, anchor):
+        w = self.window
+        with w.changing():
+            self.forget_draft()
+            for clip in w.edit.sections:
+                clip.keys = [
+                    (mapping.get((clip.uid, k[0]), (clip.uid, k[0]))[1], *k[1:]) for k in clip.keys
+                ]
+            w.timeline.key_anchor = mapping[anchor]
+            w.timeline.selected_keys = set(mapping.values())
+            w.jump_highlight(mapping[anchor][1])
+            self.changed()
 
     def intervals(self, selected):
         for clip in self.window.edit.sections:
