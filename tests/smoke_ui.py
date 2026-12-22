@@ -214,6 +214,22 @@ def exercise(window):
     assert window.export_button.isEnabled()
     window.set_source_position(20, False)
     yield lambda: not window.switching
+    window.adjust_button.setChecked(True)
+    window.adjust_panel.show()
+    window.scope.setCurrentIndex(1)
+    crop = window.crop_panel
+    crop.enabled.click()
+    assert window.edit.portrait and window.video.canvas.edit_crop
+    crop.toggle_key()
+    assert len(window.edit.sections[0].keys) == 1
+    window.jump_highlight(22)
+    yield lambda: abs(window.source_position() - 22) < 0.06
+    crop.zoom.setValue(170)
+    assert len(window.edit.sections[0].keys) == 2
+    crop.move_frame(0.1, 0)
+    assert window.edit.sections[0].keys[-1][1] > 0.55
+    crop.editing.click()
+    assert not window.video.canvas.edit_crop
     window.preview_quality()
     preview = window.findChild(QualityDialog)
     assert preview.isFullScreen() and preview.loading.isVisible()

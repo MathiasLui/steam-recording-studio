@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from .crop import CropPanel
 from .desktop import open_folder, open_terminal
 from .discovery import discover
 from .edit import CHANNELS, DEFAULTS, Edit, Section, timecode
@@ -639,7 +640,7 @@ class MainWindow(QMainWindow):
         self.estimate = label('', 'subtitle')
         self.estimate.setWordWrap(True)
         sidebar.addWidget(self.estimate)
-        self.adjust_button = button('Image adjustments', self.toggle_adjust)
+        self.adjust_button = button('Image and crop', self.toggle_adjust)
         self.adjust_button.setCheckable(True)
         self.adjust_button.setIcon(icon('settings'))
         sidebar.addWidget(self.adjust_button)
@@ -655,6 +656,8 @@ class MainWindow(QMainWindow):
         self.scope_note = label('Cyan values override global settings.', 'subtitle')
         self.scope_note.hide()
         sliders.addWidget(self.scope_note)
+        self.crop_panel = CropPanel(self)
+        sliders.addWidget(self.crop_panel)
         self.adjustments = {}
         self.readouts = {}
         for key, (low, high, default) in CHANNELS.items():
@@ -852,6 +855,7 @@ class MainWindow(QMainWindow):
         self.cuts_list.clear()
         self.video.canvas.set_zoom(1)
         self.before = None
+        self.crop_panel.editing.setChecked(False)
         self.scope.clear()
         self.scope.addItem('Entire recording')
         self.adjust_panel.setEnabled(False)
@@ -1655,6 +1659,7 @@ class MainWindow(QMainWindow):
             return
         self._preview_mode = value
         self.sync_rate()
+        self.crop_panel.sync(self.cursor_time())
 
     def sync_rate(self):
         clip = None
@@ -1700,6 +1705,7 @@ class MainWindow(QMainWindow):
 
     def toggle_adjust(self, checked):
         self.adjust_panel.setVisible(checked)
+        self.crop_panel.sync(self.cursor_time())
 
     def refresh_scope(self):
         local = self.scope.currentIndex() > 0
@@ -1733,7 +1739,7 @@ class MainWindow(QMainWindow):
         self.reset_image.setEnabled(bool(local) if section else values != DEFAULTS)
         self.scope_note.setVisible(bool(section))
         self.adjust_button.setText(
-            'Image adjustments'
+            'Image and crop'
             + (
                 '  •'
                 if self.edit
@@ -1744,6 +1750,7 @@ class MainWindow(QMainWindow):
         self.show_colors(self.cursor_time() if self.playlist else 0)
 
     def show_colors(self, position):
+        self.crop_panel.sync(position)
         values = self.edit.colors_at(position) if self.edit else DEFAULTS
         colors = tuple(values[key] for key in CHANNELS)
         if colors != self.display_colors:
@@ -1787,6 +1794,8 @@ class MainWindow(QMainWindow):
             bitrate_mbps=self.bitrate.value() if self.mode.currentIndex() == 1 else 0,
             limit_mb=self.limit.value() if self.mode.currentIndex() == 2 else 0,
             preset=self.preset.currentData(),
+            portrait=bool(self.edit and self.edit.portrait),
+            crop=self.edit.crop if self.edit else (0.5, 0.5, 1),
             sections=tuple(deepcopy(self.edit.sections)) if self.edit else (),
             **{k.lower(): value for k, value in values.items()},
         )

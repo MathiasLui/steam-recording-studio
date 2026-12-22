@@ -320,6 +320,24 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertFalse(out.exists())
         self.assertFalse(list(self.root.glob('.steam-studio-*')))
 
+    def test_portrait_path_and_sample(self):
+        source = self.playlist(self.recording(), 'portrait')
+        parts = (
+            Section(0.1, 1.2, crop=(0.8, 0.4, 0.7)),
+            Section(
+                1.2, 2.4, speed=0.5, keys=[(1.2, 0.3, 0.5, 1), (2, 0.8, 0.35, 0.5), (2.4, 0.5, 0.5, 1)]
+            ),
+        )
+        settings = ExportSettings(sections=parts, portrait=True)
+        out = self.root / 'vertical.mp4'
+        export_video(Runner(), source, [s.bounds for s in parts], out, settings)
+        original, encoded, sample = quality_sample(
+            Runner(), source, 1.6, settings, self.root / 'vertical-sample'
+        )
+        for path in out, original, encoded, sample:
+            video = ffprobe(['-show_entries', 'stream=width,height', str(path)])['streams'][0]
+            self.assertEqual((video['width'], video['height']), (102, 180))
+
     def test_retimed_sections(self):
         source = self.playlist(self.recording(), 'retime')
         parts = (

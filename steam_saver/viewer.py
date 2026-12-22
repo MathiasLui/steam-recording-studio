@@ -17,8 +17,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .edit import portrait_box
+
 
 class Canvas(QWidget):
+    cropStart = Signal()
+    cropMove = Signal(float, float)
+    cropEnd = Signal()
     zoomChanged = Signal(float)
     splitChanged = Signal(int)
     speedStep = Signal(int)
@@ -33,17 +38,25 @@ class Canvas(QWidget):
         self.origin = None
         self.dividing = False
         self.table = None
+        self.crop = None
+        self.edit_crop = False
+        self.drag_crop = False
+        self.precision = 0.1
         self.setMouseTracking(True)
         self.setMinimumSize(250, 140)
         self.setToolTip('Wheel to zoom · Drag to pan · Double-click to fit')
 
+    def source(self):
+        if self.crop and not self.edit_crop:
+            return QRectF(*portrait_box(self.image.width(), self.image.height(), self.crop))
+        return QRectF(self.image.rect())
+
     def fit_scale(self):
-        return min(
-            self.width() / max(1, self.image.width()), self.height() / max(1, self.image.height())
-        )
+        source = self.source()
+        return min(self.width() / max(1, source.width()), self.height() / max(1, source.height()))
 
     def bounds(self):
-        size = self.image.size().toSizeF() * (self.fit_scale() * self.zoom)
+        size = self.source().size() * (self.fit_scale() * self.zoom)
         dx, dy = max(0, (size.width() - self.width()) / 2), max(0, (size.height() - self.height()) / 2)
         self.pan = QPointF(max(-dx, min(dx, self.pan.x())), max(-dy, min(dy, self.pan.y())))
         rect = QRectF(QPointF(), size)
@@ -63,7 +76,9 @@ class Canvas(QWidget):
 
     def wheelEvent(self, e):
         inc = 1 if e.angleDelta().y() > 0 else -1
-        if e.modifiers() & Qt.ControlModifier and self.encoded is None:
+        if self.origin is not None and e.modifiers() & Qt.ShiftModifier:
+            self.precision = max(0.001, min(1, self.precision * 1.5**inc))
+        elif e.modifiers() & Qt.ControlModifier and self.encoded is None:
             self.speedStep.emit(inc)
         else:
             self.set_zoom(self.zoom * (1.25**inc), e.position())
@@ -76,6 +91,9 @@ class Canvas(QWidget):
     def mousePressEvent(self, e):
         if e.button() in (Qt.LeftButton, Qt.MiddleButton):
             self.origin = e.position()
+            self.drag_crop = self.edit_crop and e.button() == Qt.LeftButton
+            if self.drag_crop:
+                self.cropStart.emit()
             self.dividing = (
                 e.button() == Qt.LeftButton
                 and self.encoded is not None
@@ -88,17 +106,31 @@ class Canvas(QWidget):
                 self.encoded is not None and abs(self.width() * self.split / 100 - e.position().x()) < 12
             )
             self.setCursor(
-                Qt.SplitHCursor if near else Qt.OpenHandCursor if self.zoom > 1 else Qt.ArrowCursor
+                Qt.SplitHCursor
+                if near
+                else Qt.OpenHandCursor
+                if self.zoom > 1 or self.edit_crop
+                else Qt.ArrowCursor
             )
         elif self.dividing:
             self.splitChanged.emit(round(e.position().x() * 100 / self.width()))
         else:
             self.setCursor(Qt.ClosedHandCursor)
-            self.pan += e.position() - self.origin
+            delta = (e.position() - self.origin) * (
+                self.precision if e.modifiers() & Qt.ShiftModifier else 1
+            )
+            if self.drag_crop:
+                r = self.bounds()
+                self.cropMove.emit(delta.x() / max(1, r.width()), delta.y() / max(1, r.height()))
+            else:
+                self.pan += delta
             self.origin = e.position()
             self.update()
 
     def mouseReleaseEvent(self, e):
+        if self.drag_crop:
+            self.drag_crop = False
+            self.cropEnd.emit()
         self.origin = None
         self.unsetCursor()
 
@@ -115,12 +147,33 @@ class Canvas(QWidget):
             buf = QImage(visible.size(), QImage.Format_RGB32)
             q = QPainter(buf)
             q.setRenderHint(QPainter.SmoothPixmapTransform)
-            q.drawImage(dest.translated(-visible.topLeft()), self.image)
+            q.drawImage(dest.translated(-visible.topLeft()), self.image, self.source())
             q.end()
             buf.bits()[:] = bytes(buf.constBits()).translate(self.table)
             p.drawImage(visible.topLeft(), buf)
         else:
-            p.drawImage(dest, self.image)
+            p.drawImage(dest, self.image, self.source())
+        if self.edit_crop and self.crop:
+            frame = QRectF(*portrait_box(dest.width(), dest.height(), self.crop)).translated(
+                dest.topLeft()
+            )
+            shade = QColor(0, 0, 0, 165)
+            for x, y, w, h in (
+                (0, 0, frame.left(), self.height()),
+                (frame.right(), 0, self.width(), self.height()),
+                (frame.left(), 0, frame.width(), frame.top()),
+                (frame.left(), frame.bottom(), frame.width(), self.height() - frame.bottom()),
+            ):
+                if w > 0 and h > 0:
+                    p.fillRect(QRectF(x, y, w, h), shade)
+            p.setPen(QColor('#60e5eb'))
+            p.drawRect(frame)
+            p.setPen(QColor(255, 255, 255, 90))
+            for fraction in (1 / 3, 2 / 3):
+                x = frame.left() + frame.width() * fraction
+                y = frame.top() + frame.height() * fraction
+                p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()))
+                p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y))
         if self.encoded is not None:
             x = round(self.width() * self.split / 100)
             p.setClipRect(x, 0, self.width() - x, self.height())
@@ -164,7 +217,7 @@ class Viewer(QWidget):
             self.canvas.update()
 
     def sync(self):
-        if self.canvas.zoom > 1 or self.canvas.table:
+        if self.canvas.zoom > 1 or self.canvas.table or self.canvas.crop:
             self.stack.setCurrentWidget(self.canvas)
             self.frame(self.videoSink().videoFrame())
         else:

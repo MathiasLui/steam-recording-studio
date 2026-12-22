@@ -240,3 +240,10 @@ def timecode(seconds, milliseconds=False):
     secs, ms = divmod(ms, 1000)
     base = f'{hours:02}:{minutes:02}:{secs:02}'
     return f'{base}.{ms:03}' if milliseconds else base
+
+
+def portrait_box(width, height, frame):
+    x, y, fraction = frame
+    h = min(height, width * 16 / 9) * fraction
+    w = h * 9 / 16
+    return (max(0, min(width - w, width * x - w / 2)), max(0, min(height - h, height * y - h / 2)), w, h)

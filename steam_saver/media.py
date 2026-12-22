@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
@@ -13,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .discovery import Recording
-from .edit import Section
+from .edit import Section, portrait_box
 from .runtime import executable, subprocess_flags, tool_environment
 
 
@@ -174,6 +175,34 @@ class ExportSettings:
 
     sections: tuple[Section, ...] = ()
     clip: Section | None = None
+    portrait: bool = False
+    crop: tuple = (0.5, 0.5, 1.0)
+
+    def framing_filter(self, record, start):
+        width, height = record.video.width, record.video.height
+        keys = self.clip.keys if self.clip else []
+        if len(keys) < 2:
+            frame = self.clip.framing(start, self.crop) if self.clip else self.crop
+            x, y, w, h = portrait_box(width, height, frame)
+            return f'crop={round(w)}:{round(h)}:{round(x)}:{round(y)}:exact=1'
+
+        # perspective counts input frames from 1. Convert to source time after retiming.
+        clock = f'({start:.9f}+(in-1)*{self.speed / record.fps:.12f})'
+
+        def curve(column):
+            values = [(t, v[column]) for t, *v in keys]
+            return str(values[0][1]) + ''.join(
+                f'+({b - a:.9f})*clip(({clock}-{t:.9f})/{end - t:.9f},0,1)'
+                for (t, a), (end, b) in itertools.pairwise(values)
+                if end > t and a != b
+            )
+
+        h = f'({min(height, width * 16 / 9)}*({curve(2)}))'
+        w = f'({h}*9/16)'
+        x = f'clip(W*({curve(0)})-{w}/2,0,W-{w})'
+        y = f'clip(H*({curve(1)})-{h}/2,0,H-{h})'
+        points = [x, y, f'{x}+{w}', y, x, f'{y}+{h}', f'{x}+{w}', f'{y}+{h}']
+        return 'perspective=' + ':'.join(f"'{p}'" for p in points) + ':eval=frame'
 
     @property
     def speed(self):
@@ -251,7 +280,12 @@ class ExportSettings:
             else 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
         )
         filters = [f'trim={trim}', 'settb=AVTB', f'setpts=(PTS-STARTPTS)/{self.speed}']
-        filters.extend([f'fps={record.fps:.8f}', self.color_filter(), scale, 'setsar=1'])
+        filters.append(f'fps={record.fps:.8f}')
+        if self.portrait:
+            filters.append(self.framing_filter(record, start))
+            h = int(min(height or source_height, record.video.width * 16 / 9)) // 2 * 2
+            scale = f'scale={2 * round(h * 9 / 32)}:{h}:flags=lanczos'
+        filters.extend([self.color_filter(), scale, 'setsar=1'])
         args.extend(['-vf', ','.join(filter(None, filters))])
         return args
 
@@ -504,15 +538,26 @@ def quality_sample(runner, playlist, position, settings, directory):
     duration = min(3 * settings.speed, upper - start)
     target = directory / 'quality-sample.mp4'
     encode_range(runner, playlist, start, duration, target, settings)
-    offset = min(max(0, position - start), max(0, duration - 0.06))
+    fps = playlist.recording.fps
+    offset = min(
+        max(0, position - start) / settings.speed, max(0, duration / settings.speed - 1.6 / fps)
+    )
+    offset = math.floor(offset * fps) / fps
     source = directory / 'original.png'
     encoded = directory / 'encoded.png'
-    source_args, seek = playlist.range_input(directory / 'input', start, duration, offset)
+    source_args, seek = playlist.range_input(directory / 'input', start, duration)
+    original = replace(settings, brightness=0, contrast=100, gamma=100, height=0)
+    trim = f'start={seek:.6f}:duration={duration:.6f}'
+    filters = original.video_args(playlist.recording, start, trim)[-1]
     runner.run(
         [
             *source_args,
+            '-vf',
+            filters,
+            '-filter_threads',
+            '3',
             '-ss',
-            f'{seek:.6f}',
+            f'{offset:.6f}',
             '-map',
             '0:v:0',
             '-frames:v',
@@ -525,7 +570,7 @@ def quality_sample(runner, playlist, position, settings, directory):
     runner.run(
         [
             '-ss',
-            f'{offset / settings.speed:.6f}',
+            f'{offset:.6f}',
             '-i',
             target,
             '-frames:v',
