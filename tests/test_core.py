@@ -365,6 +365,24 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertEqual(list(silence(peaks, -40, 0.6, 2)), [(0, 0.6), (1, 2)])
         self.assertEqual(len(list(columns(peaks, 0.25, 1, 400))), 400)
 
+    def test_adjacent_keys_jump_without_an_intermediate_frame(self):
+        record = self.recording()
+        section = Section(0, 1, speed=0.5, keys=[(0, 0.2, 0.5, 1), (0.05, 0.8, 0.5, 1)])
+        settings = ExportSettings(clip=section, portrait=True)
+        target = self.root / 'jump.mp4'
+        Runner().run(
+            [
+                '-f',
+                'lavfi',
+                '-i',
+                'color=red:s=320x180:r=20:d=1,drawbox=x=160:y=0:w=160:h=180:color=blue:t=fill',
+                *settings.video_args(record, 0, 'start=0:duration=1'),
+                target,
+            ]
+        )
+        self.assertGreater(self.pixel(target, 0.05)[0], 220)
+        self.assertGreater(self.pixel(target, 0.10)[2], 220)
+
     def test_portrait_path_and_sample(self):
         source = self.playlist(self.recording(), 'portrait')
         parts = (

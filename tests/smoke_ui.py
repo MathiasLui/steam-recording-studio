@@ -236,12 +236,19 @@ def exercise(window):
     window.set_source_position(20, False)
     yield lambda: not window.switching
     window.inspector.setCurrentIndex(1)
-    window.scope.setCurrentIndex(1)
+    window.scope.setCurrentIndex(0)
     crop = window.crop_panel
     crop.enabled.click()
     assert window.edit.portrait and window.video.canvas.edit_crop
     crop.toggle_key()
     assert len(window.edit.sections[0].keys) == 1
+    window.step(1)
+    yield lambda: not window.seek_timer.isActive() and window.source_position() > 20.04
+    crop.center()
+    crop.key.click()
+    assert abs(window.edit.sections[0].keys[1][0] - window.edit.sections[0].keys[0][0] - 0.05) < 0.001
+    crop.delete_key()
+    window.scope.setCurrentIndex(1)
     window.jump_highlight(22)
     yield lambda: abs(window.source_position() - 22) < 0.06
     crop.zoom.setValue(170)
