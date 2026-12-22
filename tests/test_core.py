@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from steam_saver.discovery import iso_duration, parse_recording, read_vdf
-from steam_saver.edit import Edit, merge_ranges, timecode
+from steam_saver.edit import Edit, Section, merge_ranges, timecode
 from steam_saver.media import (
     ExportSettings,
     MediaError,
@@ -319,6 +319,27 @@ class MediaIntegrationTests(unittest.TestCase):
             export_video(runner, p, [(0, 1)], out, ExportSettings())
         self.assertFalse(out.exists())
         self.assertFalse(list(self.root.glob('.steam-studio-*')))
+
+    def test_retimed_sections(self):
+        source = self.playlist(self.recording(), 'retime')
+        parts = (
+            Section(1.35, 2.35, speed=0.5),
+            Section(0.2, 0.8, speed=2, sound='pitch'),
+            Section(2.4, 3.4, sound='mute'),
+        )
+        out = self.root / 'retimed.mp4'
+        runner = Runner()
+        stages = []
+        runner.stage = lambda title, value: stages.append(title)
+        export_video(
+            runner, source, [s.bounds for s in parts], out, ExportSettings(sections=parts, limit_mb=0.5)
+        )
+        self.assertIn('3/3 · Pass 2 of 2', stages)
+        data = ffprobe(['-show_entries', 'stream=duration', str(out)])
+        for stream in data['streams']:
+            self.assertAlmostEqual(float(stream['duration']), 3.3, delta=0.12)
+        self.assertGreater(self.pixel(out, 0.2)[2], 200)
+        self.assertGreater(self.pixel(out, 2.18)[0], 200)
 
     def test_size_cap_colors_and_preview(self):
         playlist = self.playlist(self.recording(), 'limit-playlist')

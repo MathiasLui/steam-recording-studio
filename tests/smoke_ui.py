@@ -90,6 +90,15 @@ def exercise(window):
     window.selection_changed(32, 33)
     window.add_selection()
     assert len(window.edit.kept()) == 3
+    window.pick_section(1)
+    window.clip_rate.setCurrentIndex(window.clip_rate.findData(0.5))
+    window.clip_sound.setCurrentIndex(2)
+    window.change_replay()
+    assert window.export_settings().at(32).speed == 0.5
+    window.preview_mode = (window.edit.kept(), 1)
+    assert window.audio.volume() == 0 and window.player.playbackRate() == 0.5
+    window.preview_mode = None
+    window.undo()
     window.save_edit()
     assert window.edit_path().is_file()
     window.set_source_position(59.4, True)

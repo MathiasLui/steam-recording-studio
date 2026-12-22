@@ -163,6 +163,8 @@ class Recording:
     markers: list[tuple[float, str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
+    fps: float = 60
+
     @property
     def video(self):
         return next(t for t in self.tracks if t.kind == 'video')

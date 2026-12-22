@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -242,7 +243,7 @@ class MainWindow(QMainWindow):
         self.history = []
         self.future = []
         self.fps = 60
-        self.preview_mode = None
+        self._preview_mode = None
         self.pending_position = None
         self.generation = 0
         self.window_offset = 0
@@ -369,6 +370,22 @@ class MainWindow(QMainWindow):
         row.addWidget(self.play_section)
         row.addWidget(self.change_section)
         lib.addLayout(row)
+        row = QHBoxLayout()
+        self.clip_rate = Choice()
+        self.clip_sound = Choice()
+        for value in (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
+            self.clip_rate.addItem(f'{value:g}×', value)
+        for name, value in [('Keep pitch', 'preserve'), ('Shift pitch', 'pitch'), ('Mute', 'mute')]:
+            self.clip_sound.addItem(name, value)
+        for combo, tip in [
+            (self.clip_rate, 'Selected section speed in export and Play edit'),
+            (self.clip_sound, 'Selected section audio'),
+        ]:
+            combo.setToolTip(tip)
+            combo.setAccessibleName(tip)
+            combo.activated.connect(self.change_replay)
+            row.addWidget(combo)
+        lib.addLayout(row)
         self.tabs.currentChanged.connect(self.populate_sections)
         self.section_actions()
         split.addWidget(library)
@@ -419,9 +436,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.clock)
         controls.addStretch()
         self.speed = SpeedBox()
-        self.speed.currentIndexChanged.connect(
-            lambda: self.player.setPlaybackRate(self.speed.currentData())
-        )
+        self.speed.currentIndexChanged.connect(self.sync_rate)
         canvas.speedStep.connect(self.speed.step)
         controls.addWidget(self.speed)
         self.volume = QSlider(Qt.Horizontal)
@@ -429,7 +444,7 @@ class MainWindow(QMainWindow):
         self.volume.setValue(70)
         self.volume.setFixedWidth(62)
         self.volume.setToolTip('Volume')
-        self.volume.valueChanged.connect(lambda v: self.audio.setVolume(v / 100))
+        self.volume.valueChanged.connect(self.sync_rate)
         controls.addWidget(
             tool('volume', 'Toggle mute', lambda: self.audio.setMuted(not self.audio.isMuted()))
         )
@@ -953,7 +968,7 @@ class MainWindow(QMainWindow):
     def media_status(self, status):
         if status == QMediaPlayer.MediaStatus.LoadedMedia and self.loading_source:
             self.player.setPosition(round(max(0, self.pending_position - self.window_offset) * 1000))
-            self.player.setPlaybackRate(self.speed.currentData())
+            self.sync_rate()
             if self.load_playing:
                 self.player.play()
             else:
@@ -1560,8 +1575,30 @@ class MainWindow(QMainWindow):
         self.play_section.setEnabled(valid)
         self.change_section.setEnabled(valid)
         excluded = self.tabs.currentIndex()
+        clip = (
+            self.edit.sections[self.cuts_list.currentRow()]
+            if valid
+            and not excluded
+            and self.edit
+            and self.cuts_list.currentRow() < len(self.edit.sections)
+            else None
+        )
+        self.clip_rate.setCurrentIndex(self.clip_rate.findData(clip.speed if clip else 1))
+        self.clip_sound.setCurrentIndex(self.clip_sound.findData(clip.sound if clip else 'preserve'))
+        for box in self.clip_rate, self.clip_sound:
+            box.setEnabled(bool(clip))
+            box.setVisible(not excluded)
         self.play_section.setText('Play join' if excluded else 'Preview')
         self.change_section.setText('Restore' if excluded else 'Remove')
+
+    def change_replay(self):
+        index = self.cuts_list.currentRow()
+        if self.edit and index >= 0 and not self.tabs.currentIndex():
+            with self.changing():
+                clip = self.edit.sections[index]
+                clip.speed = self.clip_rate.currentData()
+                clip.sound = self.clip_sound.currentData()
+                self.focus_section(index)
 
     def pick_list(self, item):
         a, b = item.data(Qt.UserRole)
@@ -1608,6 +1645,27 @@ class MainWindow(QMainWindow):
         self.settings_changed()
         self.set_busy_controls()
 
+    @property
+    def preview_mode(self):
+        return self._preview_mode
+
+    @preview_mode.setter
+    def preview_mode(self, value):
+        if self._preview_mode is None and value is None:
+            return
+        self._preview_mode = value
+        self.sync_rate()
+
+    def sync_rate(self):
+        clip = None
+        if self.preview_mode and self.edit:
+            ranges, index = self.preview_mode
+            clip = self.edit.at(ranges[index][0])
+        self.audio.setVolume(0 if clip and clip.sound == 'mute' else self.volume.value() / 100)
+        if hasattr(self.player, 'setPitchCompensation'):
+            self.player.setPitchCompensation(not clip or clip.sound != 'pitch')
+        self.player.setPlaybackRate(self.speed.currentData() * (clip.speed if clip else 1))
+
     def preview_ranges(self, ranges):
         if not self.playlist or not ranges:
             return
@@ -1616,7 +1674,10 @@ class MainWindow(QMainWindow):
         self.set_source_position(ranges[0][0], True)
 
     def preview_selection(self):
-        self.preview_ranges([self.timeline.selection])
+        if self.edit:
+            a, b = self.timeline.selection
+            edges = sorted({a, b, *(t for s in self.edit.sections for t in s.bounds if a < t < b)})
+            self.preview_ranges(list(itertools.pairwise(edges)))
 
     def preview_edit(self):
         if self.edit:
@@ -1719,14 +1780,6 @@ class MainWindow(QMainWindow):
             self.save_timer.start()
 
     def export_settings(self):
-        overrides = []
-        if self.edit:
-            for clip in self.edit.sections:
-                if not clip.colors:
-                    continue
-                a, b = clip.bounds
-                colors = self.edit.colors_at(a)
-                overrides.append((a, b, *(colors[k] for k in CHANNELS)))
         values = self.edit.adjustments if self.edit else DEFAULTS
         return ExportSettings(
             height=self.resolution.currentData(),
@@ -1734,7 +1787,7 @@ class MainWindow(QMainWindow):
             bitrate_mbps=self.bitrate.value() if self.mode.currentIndex() == 1 else 0,
             limit_mb=self.limit.value() if self.mode.currentIndex() == 2 else 0,
             preset=self.preset.currentData(),
-            overrides=tuple(overrides),
+            sections=tuple(deepcopy(self.edit.sections)) if self.edit else (),
             **{k.lower(): value for k, value in values.items()},
         )
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .discovery import Recording
+from .edit import Section
 from .runtime import executable, subprocess_flags, tool_environment
 
 
@@ -76,7 +77,8 @@ def inspect_recording(recording):
         min(t.segments[-1].start + t.segments[-1].duration for t in recording.tracks)
         - recording.source_offset
     )
-    return fps
+    recording.fps = fps if 1 <= fps <= 500 else 60
+    return recording.fps
 
 
 class Playlist:
@@ -151,7 +153,7 @@ class Playlist:
         if start > 9:
             source = self.slice(directory, start - 3, start + duration + 3)
         offset += start - (source.recording.source_offset - self.recording.source_offset)
-        return ['-protocol_whitelist', 'file,crypto,data', '-i', source.path, '-ss', f'{offset:.6f}']
+        return ['-protocol_whitelist', 'file,crypto,data', '-i', source.path], offset
 
 
 @dataclass(frozen=True)
@@ -170,7 +172,31 @@ class ExportSettings:
     # (start, end, brightness, contrast, gamma) frozen at export time.
     overrides: tuple[tuple[float, float, int, int, int], ...] = ()
 
+    sections: tuple[Section, ...] = ()
+    clip: Section | None = None
+
+    @property
+    def speed(self):
+        return self.clip.speed if self.clip else 1
+
+    def audio_filter(self, trim):
+        chain = [f'atrim={trim}', 'asetpts=PTS-STARTPTS', 'aresample=48000:async=1:first_pts=0']
+        if self.clip and self.clip.sound == 'mute':
+            chain.append('volume=0')
+        elif self.clip and self.clip.sound == 'pitch':
+            chain.extend([f'asetrate={round(48000 * self.speed)}', 'aresample=48000'])
+        else:
+            factor = self.speed
+            while factor != 1:
+                step = max(0.5, min(2, factor))
+                chain.append(f'atempo={step}')
+                factor /= step
+        return ','.join([*chain, 'apad'])
+
     def at(self, position):
+        clip = next((c for c in self.sections if c.start <= position < c.end), None)
+        if clip:
+            return replace(self, clip=clip, **{name.lower(): v for name, v in clip.colors.items()})
         for a, b, brightness, contrast, gamma in self.overrides:
             if a <= position < b:
                 return replace(self, brightness=brightness, contrast=contrast, gamma=gamma)
@@ -202,7 +228,8 @@ class ExportSettings:
         )
         return 'lutrgb=' + ':'.join(f"{c}='{expr}'" for c in 'rgb')
 
-    def video_args(self, source_height=0):
+    def video_args(self, record, start, trim):
+        source_height = record.video.height
         args = ['-c:v', 'libx264', '-preset', self.preset, '-pix_fmt', 'yuv420p', '-threads', '4']
         if self.bitrate_mbps:
             args.extend(
@@ -223,7 +250,8 @@ class ExportSettings:
             if height
             else 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
         )
-        filters = [self.color_filter(), scale, 'setsar=1']
+        filters = [f'trim={trim}', 'settb=AVTB', f'setpts=(PTS-STARTPTS)/{self.speed}']
+        filters.extend([f'fps={record.fps:.8f}', self.color_filter(), scale, 'setsar=1'])
         args.extend(['-vf', ','.join(filter(None, filters))])
         return args
 
@@ -301,9 +329,11 @@ class Runner:
 
 
 def encode_range(runner, playlist, start, duration, target, settings, progress=lambda value: None):
-    args = playlist.range_input(target.parent / 'input', start, duration)
-    args.extend(['-t', f'{duration:.6f}', '-map', '0:v:0'])
-    args.extend(settings.video_args(playlist.recording.video.height))
+    args, offset = playlist.range_input(target.parent / 'input', start, duration)
+    trim = f'start={offset:.6f}:duration={duration:.6f}'
+    duration /= settings.speed
+    args.extend(['-filter_threads', '3', '-t', f'{duration:.6f}', '-map', '0:v:0'])
+    args.extend(settings.video_args(playlist.recording, start, trim))
 
     def report(pass_number, ratio):
         title = f'Pass {pass_number} of 2' if settings.limit_mb else 'Encoding'
@@ -331,7 +361,7 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
                 '-b:a',
                 f'{settings.audio_kbps}k',
                 '-af',
-                'aresample=async=1:first_pts=0',
+                settings.audio_filter(trim),
             ]
         )
     args.extend(['-map_metadata', '-1', '-movflags', '+faststart', target])
@@ -344,17 +374,19 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
     for idx, (a, b) in enumerate(ranges):
         runner.part = f'{idx + 1}/{len(ranges)} · ' if len(ranges) > 1 else ''
         part = temp / f'part-{idx:05}.mp4'
+        local = settings.at(a)
+        length = (b - a) / local.speed
         encode_range(
             runner,
             playlist,
             a,
             b - a,
             part,
-            settings.at(a),
-            lambda ratio, offset=done, length=b - a: progress(0.95 * (offset + ratio * length) / total),
+            local,
+            lambda ratio, offset=done, length=length: progress(0.95 * (offset + ratio * length) / total),
         )
         parts.append(part)
-        done += b - a
+        done += length
     if len(parts) == 1:
         return parts[0]
 
@@ -419,7 +451,7 @@ def export_video(runner, playlist, ranges, target: Path, settings, progress=lamb
         for a, b in ranges
     ):
         raise MediaError('Invalid export range')
-    total = sum(b - a for a, b in ranges)
+    total = sum((b - a) / settings.at(a).speed for a, b in ranges)
     # Temp files live beside the destination so atomic publication works across filesystems.
     with tempfile.TemporaryDirectory(prefix='.steam-studio-', dir=target.parent) as temp:
         temp = Path(temp)
@@ -459,7 +491,7 @@ def quality_sample(runner, playlist, position, settings, directory):
     directory.mkdir(parents=True, exist_ok=True)
     # Keep the sample on the same side of each color change as the playhead.
     lower, upper = 0, playlist.recording.duration
-    for a, b, *_ in settings.overrides:
+    for a, b, *_ in (*settings.overrides, *(s.bounds for s in settings.sections)):
         if a <= position < b:
             lower, upper = a, b
             break
@@ -468,17 +500,19 @@ def quality_sample(runner, playlist, position, settings, directory):
         elif a > position:
             upper = min(upper, a)
     settings = settings.at(position)
-    start = max(lower, min(position - 1, upper - 3))
-    duration = min(3, upper - start)
+    start = max(lower, min(position - settings.speed, upper - 3 * settings.speed))
+    duration = min(3 * settings.speed, upper - start)
     target = directory / 'quality-sample.mp4'
     encode_range(runner, playlist, start, duration, target, settings)
     offset = min(max(0, position - start), max(0, duration - 0.06))
     source = directory / 'original.png'
     encoded = directory / 'encoded.png'
-    source_args = playlist.range_input(directory / 'input', start, duration, offset)
+    source_args, seek = playlist.range_input(directory / 'input', start, duration, offset)
     runner.run(
         [
             *source_args,
+            '-ss',
+            f'{seek:.6f}',
             '-map',
             '0:v:0',
             '-frames:v',
@@ -488,7 +522,19 @@ def quality_sample(runner, playlist, position, settings, directory):
             source,
         ]
     )
-    runner.run(['-ss', f'{offset:.6f}', '-i', target, '-frames:v', '1', '-threads', '2', encoded])
+    runner.run(
+        [
+            '-ss',
+            f'{offset / settings.speed:.6f}',
+            '-i',
+            target,
+            '-frames:v',
+            '1',
+            '-threads',
+            '2',
+            encoded,
+        ]
+    )
     if not all(p.is_file() and p.stat().st_size for p in (source, encoded, target)):
         raise MediaError('Could not decode a frame at that position. Try a nearby frame.')
     return source, encoded, target
