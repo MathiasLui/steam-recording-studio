@@ -1309,7 +1309,10 @@ class MainWindow(QMainWindow):
             self.request_window(self.window_end - 0.01, True, force_block=self.current_window.block + 1)
 
     def first_frame(self, frame):
-        if not frame.isValid() or (self.loading_source and self.awaiting_media):
+        if not frame.isValid() or (self.switching and (not self.loading_source or self.awaiting_media)):
+            return
+        if self.loading_source and not self.video.videoSink().videoFrame().isValid():
+            # A queued frame from the previous source can outlive the sink reset.
             return
         self.last_frame = time.monotonic()
         self.good_frames += 1
@@ -1424,14 +1427,18 @@ class MainWindow(QMainWindow):
         self.paused_target = None if playing else position
         self.pending_position = position
         self.load_playing = playing
-        # Qt can still deliver a frame from the previous source during setSource.
+        # Stopping the old decoder inside setSource can synchronously emit
+        # LoadedMedia for the OLD URL. Only arm the new seek after setSource.
         self.awaiting_media = True
-        self.loading_source = True
+        self.loading_source = False
         url = QUrl.fromLocalFile(str(window.path))
         if self.player.source() == url:
             self.player.setSource(QUrl())
         self.statusBar().showMessage('Ready')
         self.player.setSource(url)
+        self.loading_source = True
+        if self.player.mediaStatus() == QMediaPlayer.MediaStatus.LoadedMedia:
+            self.media_status(QMediaPlayer.MediaStatus.LoadedMedia)
 
     def set_source_position(self, seconds, playing=None):
         if not self.playlist:
