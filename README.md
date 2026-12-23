@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.5.0-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.5.1-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.5.0-linux-x86_64.run
+bash Steam-Recording-Studio-v0.5.1-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -35,7 +35,7 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 ## Tested environments
 
 - **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The release build runs in a Debian Bookworm container with Python 3.13 and PySide6 6.10.2. The 0.4.3 checks used generated footage, including audio with known pauses. The installer checks covered an upgrade from 0.4.2 in a temporary data directory, desktop entry and icon validation, and uninstall.
-- **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. A Windows tester played real Steam recordings in 0.4.3 and reported intermittent stalls. The recovery changes in 0.5.0 still need verification on a Windows desktop.
+- **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. A Windows tester played real Steam recordings in 0.4.3 and reported intermittent stalls. The recovery changes in 0.5.1 still need verification on a Windows desktop.
 
 ## Make a clip
 
@@ -190,7 +190,7 @@ python -m unittest discover -s tests -v
 QT_QPA_PLATFORM=offscreen python tests/smoke_ui.py
 ```
 
-The tests generate their own footage in temporary directories. The GUI smoke test exercises playback, section editing, undo and redo, image adjustments, portrait keyframes, silence review, restoring sessions, fullscreen comparison and an actual capped export. Webhook tests use simulated responses. Qt Multimedia may require access to a desktop audio service even with muted playback.
+The tests generate their own footage in temporary directories. The GUI smoke test exercises rapid paused seeks with an AAC audio track, playback, section editing, undo and redo, image adjustments, portrait keyframes, silence review, restoring sessions, fullscreen comparison and an actual capped export. Webhook tests use simulated responses. Qt Multimedia may require access to a desktop audio service even with muted playback.
 
 To try the FFmpeg setup dialog from a source checkout, run `python tests/try_download.py`. It hides existing tools for this test alone. Choosing **Download and install** downloads the real package, verifies both executables and removes the temporary files. You can also cancel at the prompt.
 

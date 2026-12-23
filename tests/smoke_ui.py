@@ -36,6 +36,15 @@ def generate(root):
             'lavfi',
             '-i',
             'testsrc2=s=320x180:r=20:d=130',
+            '-f',
+            'lavfi',
+            '-i',
+            'anullsrc=r=48000:cl=stereo:d=130',
+            # Compensate for AAC priming so video frame zero remains at t=0.
+            '-af',
+            'asetpts=PTS+1024',
+            '-c:a',
+            'aac',
             '-c:v',
             'libx264',
             '-preset',
@@ -66,6 +75,13 @@ def generate(root):
 def exercise(window):
     timeline = window.timeline
     yield lambda: window.current_window and not window.loading_source
+    assert window.playlist.has_audio and window.player.hasAudio()
+    # Exercise renderer teardown during consecutive seeks, including the first
+    # paused frame. The outer process timeout also catches a blocked GUI thread.
+    for i in range(24):
+        window.set_source_position((i % 5) * 0.25, False)
+    window.set_source_position(0, False)
+    yield lambda: not window.player.isPlaying() and window.source_position() < 0.065
     assert not window.undo_button.isEnabled() and not window.redo_button.isEnabled()
     states = []
     window.player.playbackStateChanged.connect(states.append)
@@ -370,7 +386,10 @@ def exercise(window):
     moved_key = timeline.keys[-1]
     assert moved_key[1] > 22 and moved_key[1] == window.edit.sections[0].keys[-1][0]
     window.undo()
-    assert timeline.keys[-1][1] == 22 and window.cursor_time() == 22
+    assert timeline.keys[-1][1] == 22 and window.cursor_time() == 22, (
+        timeline.keys,
+        window.cursor_time(),
+    )
     window.redo()
     assert timeline.keys[-1] == moved_key and window.cursor_time() == moved_key[1]
     window.undo()

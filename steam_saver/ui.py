@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from PySide6.QtCore import (
+    Q_ARG,
     QEvent,
+    QMetaObject,
     QObject,
     QPoint,
     QRunnable,
@@ -1178,6 +1180,17 @@ class MainWindow(QMainWindow):
         ):
             self.playback_failed(self.cursor_time(), message)
 
+    def seek_player(self, seconds):
+        # The direct PySide setPosition binding keeps the GIL while Qt connects
+        # the new audio renderer. The old renderer needs the GIL in disconnectNotify
+        # while holding Qt's connection mutex. invokeMethod releases the GIL and
+        # DirectConnection keeps the seek synchronous on the GUI thread.
+        ms = round(max(0, seconds - self.window_offset) * 1000)
+        if not QMetaObject.invokeMethod(
+            self.player, 'setPosition', Qt.DirectConnection, Q_ARG('qlonglong', ms)
+        ):
+            raise RuntimeError('Qt could not dispatch the playback seek.')
+
     def check_playback(self):
         if not self.playlist or not self.current_window or self.desired_window:
             return
@@ -1193,7 +1206,7 @@ class MainWindow(QMainWindow):
         self.recoveries += 1
         if self.recoveries == 1 and not self.loading_source:
             self.player.pause()
-            self.player.setPosition(round((position - self.window_offset) * 1000))
+            self.seek_player(position)
             self.player.play()
         elif self.recoveries <= 2:
             self.load_window(self.current_window, position, playing, retry=True)
@@ -1217,7 +1230,7 @@ class MainWindow(QMainWindow):
     def media_status(self, status):
         if status == QMediaPlayer.MediaStatus.LoadedMedia and self.loading_source:
             self.awaiting_media = False
-            self.player.setPosition(round(max(0, self.pending_position - self.window_offset) * 1000))
+            self.seek_player(self.pending_position)
             self.sync_rate(self.pending_position, force=True)
             if self.load_playing:
                 self.player.play()
@@ -1251,7 +1264,8 @@ class MainWindow(QMainWindow):
             self.switching = False
             if not self.load_playing:
                 self.player.pause()
-                self.player.setPosition(round((self.pending_position - self.window_offset) * 1000))
+                if abs(self.source_position() - self.pending_position) > 0.001:
+                    self.seek_player(self.pending_position)
             self.position_changed(self.player.position())
 
     def source_position(self):
@@ -1391,7 +1405,7 @@ class MainWindow(QMainWindow):
                 if not self.awaiting_media:
                     self.media_status(QMediaPlayer.MediaStatus.LoadedMedia)
                 return
-            self.player.setPosition(round((seconds - self.window_offset) * 1000))
+            self.seek_player(seconds)
             if playing:
                 self.player.play()
             else:
