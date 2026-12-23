@@ -263,6 +263,18 @@ class Edit:
         self.layout = Layout()
         self.crop = (0.5, 0.5, 1.0)
 
+    @property
+    def pristine(self):
+        """Viewing and seeking do not create an edit worth prompting about."""
+        return (
+            len(self.sections) == 1
+            and self.sections[0] == Section(0, self.duration, uid=self.sections[0].uid)
+            and self.adjustments == DEFAULTS
+            and not self.portrait
+            and self.crop == (0.5, 0.5, 1.0)
+            and self.layout == Layout()
+        )
+
     def kept(self):
         return [s.bounds for s in self.sections]
 

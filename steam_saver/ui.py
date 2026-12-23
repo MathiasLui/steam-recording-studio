@@ -1007,7 +1007,11 @@ class MainWindow(QMainWindow):
                 saved = json.loads(self.edit_path().read_text(encoding='utf-8'))
                 restored, state = restore(saved, self.stamp, recording.duration)
                 added = recording.duration - saved['duration'] >= 0.001
-                if (recording.key in self.seen and not added) or self.ask_restore(added):
+                if (
+                    restored.pristine
+                    or (recording.key in self.seen and not added)
+                    or self.ask_restore(added)
+                ):
                     self.edit, view = restored, state
             except FileNotFoundError:
                 pass

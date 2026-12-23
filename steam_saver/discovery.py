@@ -316,26 +316,42 @@ def parse_recording(manifest: Path, names=None):
         size,
         warnings=warnings,
     )
-    for parent in manifest.parents:
-        if (parent / 'timelines').is_dir():
-            for path in (parent / 'timelines').glob(f'timeline_{appid}*.json'):
-                try:
-                    data = json.loads(path.read_text(encoding='utf-8-sig'))
-                    origin = float(data.get('daterecorded', 0))
-
-                    session_epoch = date.timestamp()
-                    for event in data.get('entries', []):
-                        t = origin + float(event.get('time', 0)) / 1000 - session_epoch - start
-                        if 0 <= t <= record.duration:
-                            shot = 'screenshot' in f'{event.get("type")} {event.get("icon")}'.lower()
-                            kind = 'Screenshot' if shot else 'Marker'
-                            label = event.get('title') or event.get('description') or kind
-                            record.markers.append((t, kind, str(label)))
-                except (OSError, ValueError, TypeError, KeyError):
-                    continue
-            break
-    record.markers.sort()
+    record.markers = read_markers(record)
     return record
+
+
+def read_markers(record):
+    """Rescan only timeline metadata. Steam can rewrite a file while we read it."""
+    markers = set()
+    incomplete = False
+    for parent in record.manifest.parents:
+        directory = parent / 'timelines'
+        if not directory.is_dir():
+            continue
+        for path in directory.glob(f'timeline_{record.appid}_*.json'):
+            try:
+                data = json.loads(path.read_text(encoding='utf-8-sig'))
+                origin = float(data['daterecorded'])-record.date.timestamp()-record.source_offset
+                entries = data.get('entries',[])
+                if not isinstance(entries,list):
+                    raise ValueError('Timeline still being written')
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                incomplete = True
+                continue
+            for event in entries:
+                try:
+                    t = origin + float(event['time'])/1000
+                except (KeyError, TypeError,ValueError):
+                    continue
+                if 0 <= t <= record.duration:
+                    shot = 'screenshot' in f'{event.get("type")} {event.get("icon")}'.lower()
+                    kind = 'Screenshot' if shot else 'Marker'
+                    label = event.get('title') or event.get('description') or kind
+                    markers.add((t,kind,str(label)))
+        break
+    if incomplete:
+        markers.update(record.markers)
+    return sorted(markers)
 
 
 def discover(extra=()):

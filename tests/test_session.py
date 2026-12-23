@@ -9,6 +9,19 @@ from steam_saver.session import fingerprint, restore
 
 
 class SessionTest(unittest.TestCase):
+    def test_full_recording_stays_uncut_when_steam_appends(self):
+        view = {'selection': (0, 10), 'position': 3, 'active': 0, 'track': 0, 'zoom': 1, 'offset': 0}
+        edit = Edit(10)
+        saved = dict(edit.to_dict(), fragments=[['init', 'a']], view=view)
+        restored, state = restore(saved, [['init', 'a', 'b']], 15)
+        self.assertTrue(restored.pristine)
+        self.assertEqual(restored.kept(), [(0, 15)])
+        self.assertEqual(state['selection'], (0, 15))
+        restored.sections[0].name = 'Highlight'
+        self.assertFalse(restored.pristine)
+        edit.portrait = True
+        self.assertFalse(edit.pristine)
+
     def test_fragment_prefix(self):
         with TemporaryDirectory() as root:
             init, first, last = (Path(root) / f for f in ('init', 'first', 'last'))

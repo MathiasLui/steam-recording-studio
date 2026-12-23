@@ -195,7 +195,11 @@ def exercise(window):
     window.check_playback()
     assert window.loading_source and window.video.holding
     yield lambda: not window.switching and window.player.isPlaying()
-    assert window.source_position() >= 59.9 and not window.video.holding
+    assert window.source_position() >= 59.9 and not window.video.holding, (
+        window.pending_position,
+        window.source_position(),
+        window.video.holding,
+    )
     window.set_source_position(125.25, False)
     yield lambda: window.current_window.block == 2 and not window.loading_source
     assert abs(window.source_position() - 125.25) < 0.1
@@ -572,6 +576,19 @@ def exercise(window):
     assert window.runner and not window.destination.isEnabled()
     yield lambda: window.runner is None and shared
     assert shared == [output] and output.exists() and output.stat().st_size < 400000
+    with patch.object(window, 'ask_restore', return_value=False) as prompt:
+        for i in range(2):
+            window.seen.clear()
+            generation = window.generation
+            window.scan()
+            yield (
+                lambda generation=generation: (
+                    window.generation > generation
+                    and window.current_window
+                    and not window.loading_source
+                )
+            )
+            assert window.edit.pristine and prompt.call_count == 1, i
 
 
 def main():

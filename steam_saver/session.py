@@ -32,8 +32,11 @@ def restore(saved, stamp, duration):
     ):
         raise ValueError('Recording changed')
     edit = Edit.from_dict(length, saved)
+    uncut = edit.pristine
     edit.duration = duration
-    if duration - length >= 0.001:
+    if uncut:
+        edit.sections[0].end = duration
+    elif duration - length >= 0.001:
         edit.sections.append(Section(length, duration, name='New footage'))
     state = saved['view']
     a, b = state['selection']
@@ -46,4 +49,6 @@ def restore(saved, stamp, duration):
         and math.isfinite(state['offset'])
     ):
         raise ValueError('Invalid view')
+    if uncut and (a, b) == (0, length):
+        state = dict(state, selection=(0, duration))
     return edit, state
