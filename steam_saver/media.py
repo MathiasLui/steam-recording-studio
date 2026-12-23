@@ -280,22 +280,32 @@ class ExportSettings:
 
     def composite_filter(self, record, framing, width, height):
         layout = self.composition
-        region, (left, top, w, h) = layout.detail(record.video.width, record.video.height)
-        x, y, rw, rh = map(round, region)
-        ew, eh = max(2, 2 * round(w * width / 2)), max(2, 2 * round(h * height / 2))
-        main_h = height - eh if layout.mode == 'stack' else height
-        # Both views use identical frames and timestamps after retiming.
-        graph = (
-            f'split[base][detail];[base]{framing},scale={width}:{main_h}:flags=lanczos,setsar=1[main];'
-            f'[detail]crop={max(1, rw)}:{max(1, rh)}:{x}:{y}:exact=1,'
-            f'scale={ew}:{eh}:flags=lanczos,setsar=1[extra];'
-        )
-        if layout.mode == 'stack':
-            order = '[extra][main]' if layout.above else '[main][extra]'
-            return graph + order + 'vstack=inputs=2'
-        dx = min(width - ew, 2 * round(left * width / 2))
-        dy = min(height - eh, 2 * round(top * height / 2))
-        return graph + f'[main][extra]overlay={dx}:{dy}:shortest=1'
+        # Split once after retiming so the views always share timestamps.
+        layers = layout.layers
+        labels = ''.join(f'[src{i}]' for i in range(len(layers)))
+        graph = [f'split={1 + len(layers)}[base]{labels}']
+        main_h = height
+        current = 'main'
+        for i, layer in enumerate(layers):
+            region, (left, top, w, h) = layer.detail(record.video.width, record.video.height)
+            x, y, rw, rh = map(round, region)
+            ew, eh = max(2, 2 * round(w * width / 2)), max(2, 2 * round(h * height / 2))
+            graph.append(
+                f'[src{i}]crop={max(1, rw)}:{max(1, rh)}:{x}:{y}:exact=1,'
+                f'scale={ew}:{eh}:flags=lanczos,setsar=1[detail{i}]'
+            )
+            if layer.stacked:
+                main_h = height - eh
+                order = f'[detail{i}][{current}]' if layer.above else f'[{current}][detail{i}]'
+                operation = order + 'vstack=inputs=2'
+            else:
+                dx = min(width - ew, 2 * round(left * width / 2))
+                dy = min(height - eh, 2 * round(top * height / 2))
+                operation = f'[{current}][detail{i}]overlay={dx}:{dy}:shortest=1'
+            current = f'view{i}'
+            graph.append(operation + (f'[{current}]' if i + 1 < len(layers) else ''))
+        graph.insert(1, f'[base]{framing},scale={width}:{main_h}:flags=lanczos,setsar=1[main]')
+        return ';'.join(graph)
 
     def video_args(self, record, start, trim):
         source_height = record.video.height

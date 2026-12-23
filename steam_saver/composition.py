@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from .edit import Layout, portrait_box
 from .widgets import icon
 
-MODES = {'single': 'Single crop', 'overlay': 'Overlay', 'stack': 'Stacked'}
+MODES = {'single': 'Single crop', 'overlay': 'Overlay', 'stack': 'Stacked', 'combined': 'Both'}
 GOLD = QColor('#ffca62')
 CYAN = QColor('#61e4e9')
 
@@ -33,8 +33,8 @@ def project(rect, box):
 def draw_layout(painter, dest, image, frame, layout):
     main = portrait_box(image.width(), image.height(), frame, layout.main_aspect)
     painter.drawImage(project(dest, layout.main_rect()), image, QRectF(*main))
-    if layout.mode != 'single':
-        region, extra = layout.detail(image.width(), image.height())
+    for layer in layout.layers:
+        region, extra = layer.detail(image.width(), image.height())
         painter.drawImage(project(dest, extra), image, QRectF(*region))
 
 
@@ -82,7 +82,7 @@ class LayoutView(QWidget):
     def detail_rect(self):
         rect = self.bounds()
         image = self.editor.image
-        region, extra = self.editor.value.detail(image.width(), image.height())
+        region, extra = self.editor.active.detail(image.width(), image.height())
         if self.output:
             return project(rect, extra)
         x, y, w, h = region
@@ -112,7 +112,7 @@ class LayoutView(QWidget):
             return
         box = self.detail_rect()
         p.setPen(QPen(GOLD, 2))
-        if self.output and layout.mode == 'stack':
+        if self.output and self.editor.active.mode == 'stack':
             y = self.divider()
             p.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
             p.fillRect(QRectF(rect.center().x() - 19, y - 4, 38, 8), GOLD)
@@ -122,7 +122,7 @@ class LayoutView(QWidget):
             p.fillRect(QRectF(corner.x() - 5, corner.y() - 5, 10, 10), GOLD)
 
     def hit(self, point):
-        mode = self.editor.value.mode
+        mode = self.editor.active.mode
         if mode == 'single':
             return None
         box = self.detail_rect()
@@ -149,7 +149,7 @@ class LayoutView(QWidget):
             if self.action:
                 self.origin = e.position()
                 self.original = self.detail_rect()
-                self.start = self.editor.value
+                self.start = self.editor.active
 
     def mouseReleaseEvent(self, e):
         self.origin = None
@@ -180,7 +180,7 @@ class LayoutView(QWidget):
         layout = self.start
         if self.action == 'divide':
             share = layout.share + delta.y() / rect.height() * (1 if layout.above else -1)
-            self.editor.set_value(replace(layout, share=clamp(share, 0.15, 0.8)))
+            self.editor.set_active(replace(layout, share=clamp(share, 0.15, 0.8)))
             return
         if self.action == 'draw':
             box = QRectF(self.origin, e.position()).normalized().intersected(rect)
@@ -201,7 +201,7 @@ class LayoutView(QWidget):
             layout = replace(layout, inset=(x, y, max(0.05, w)))
         else:
             layout = replace(layout, region=(x, y, w, h))
-        self.editor.set_value(layout)
+        self.editor.set_active(layout)
 
 
 class LayoutDialog(QDialog):
@@ -222,6 +222,7 @@ class LayoutDialog(QDialog):
         target.setObjectName('subtitle')
         top.addWidget(target)
         top.addStretch()
+        self.edit_overlay = False
         self.modes = {}
         self.group = QButtonGroup(self)
         for mode, name in MODES.items():
@@ -231,11 +232,30 @@ class LayoutDialog(QDialog):
                 'QPushButton:checked { background:#173941; border-color:#58dbe0; color:#aff7fa; }'
             )
             button.setAutoDefault(False)
-            button.clicked.connect(lambda _, m=mode: self.set_value(replace(self.value, mode=m)))
+            button.clicked.connect(lambda _, m=mode: self.switch_mode(m))
+            if mode == 'combined':
+                button.setToolTip('Stack a second panel and float an overlay on top')
             self.group.addButton(button)
             self.modes[mode] = button
             top.addWidget(button)
         outer.addLayout(top)
+        self.layer_bar = QWidget()
+        layer_row = QHBoxLayout(self.layer_bar)
+        layer_row.setContentsMargins(0, 0, 0, 0)
+        layer_row.addWidget(QLabel('Edit region'))
+        self.panel_button = QPushButton(icon('stack'), 'Stacked panel')
+        self.overlay_button = QPushButton(icon('overlay'), 'Floating overlay')
+        for widget in self.panel_button, self.overlay_button:
+            widget.setCheckable(True)
+            widget.setAutoDefault(False)
+            widget.setStyleSheet(
+                'QPushButton:checked {background:#443925; border-color:#ffca62; color:#ffe4ae;}'
+            )
+            layer_row.addWidget(widget)
+        self.panel_button.clicked.connect(lambda: self.choose_layer(False))
+        self.overlay_button.clicked.connect(lambda: self.choose_layer(True))
+        layer_row.addStretch()
+        outer.addWidget(self.layer_bar)
         views = QHBoxLayout()
         views.setSpacing(14)
         self.source = LayoutView(self, False)
@@ -289,18 +309,41 @@ class LayoutDialog(QDialog):
         outer.addLayout(bottom)
         self.set_value(value)
 
+    @property
+    def active(self):
+        if self.value.mode == 'combined':
+            return self.value.layers[int(self.edit_overlay)]
+        return self.value
+
+    def choose_layer(self, overlay):
+        self.edit_overlay = overlay
+        self.set_value(self.value)
+
+    def switch_mode(self, mode):
+        if mode == 'combined' and self.value.mode != 'combined':
+            self.edit_overlay = self.value.mode == 'stack'
+        self.set_value(self.value.with_mode(mode))
+
+    def set_active(self, layer):
+        self.set_value(layer.with_mode(self.value.mode))
+
     def reset(self):
         self.set_value(Layout(mode=self.value.mode))
 
     def change_size(self, percent):
-        if self.value.mode == 'stack':
-            self.set_value(replace(self.value, share=percent / 100))
+        layer = self.active
+        if layer.mode == 'stack':
+            self.set_active(replace(layer, share=percent / 100))
         else:
-            self.set_value(replace(self.value, inset=(*self.value.inset[:2], percent / 100)))
+            self.set_active(replace(layer, inset=(*layer.inset[:2], percent / 100)))
 
     def set_value(self, value):
         self.value = value
         self.modes[value.mode].setChecked(True)
+        self.layer_bar.setVisible(value.mode == 'combined')
+        self.panel_button.setChecked(not self.edit_overlay)
+        self.overlay_button.setChecked(self.edit_overlay)
+        value = self.active
         stack = value.mode == 'stack'
         self.legend.setVisible(value.mode != 'single')
         self.swap.setVisible(stack)

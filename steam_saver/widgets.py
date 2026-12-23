@@ -6,6 +6,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QComboBox, QPushButton
 
 PATHS = {
+    'combined': 'M5 2h14v20H5ZM5 15h14M8 5h8v6H8Z',
     'single': 'M6 2h12v20H6Z',
     'overlay': 'M5 2h14v20H5ZM8 5h8v6H8Z',
     'stack': 'M5 2h14v20H5ZM5 14h14',

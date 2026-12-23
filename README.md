@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.5.1-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.5.2-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.5.1-linux-x86_64.run
+bash Steam-Recording-Studio-v0.5.2-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -35,7 +35,7 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 ## Tested environments
 
 - **Linux** — Fedora Linux 44 on Wayland, Python 3.14, PySide6 6.11 and FFmpeg 8.1. Playback and export have been exercised with real Steam recordings. The release build runs in a Debian Bookworm container with Python 3.13 and PySide6 6.10.2. The 0.4.3 checks used generated footage, including audio with known pauses. The installer checks covered an upgrade from 0.4.2 in a temporary data directory, desktop entry and icon validation, and uninstall.
-- **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. A Windows tester played real Steam recordings in 0.4.3 and reported intermittent stalls. The recovery changes in 0.5.1 still need verification on a Windows desktop.
+- **Windows x64 build** — Tested under Wine on Linux with embedded Python 3.13, Qt 6.10.2 and generated video. The release workflow includes a native Windows runner. A Windows tester played real Steam recordings in 0.4.3 and reported intermittent stalls. The recovery changes in 0.5.2 still need verification on a Windows desktop.
 
 ## Make a clip
 
@@ -117,8 +117,9 @@ Open **Layout** to see the source and portrait output side by side. The cyan out
 - **Single crop** is the default.
 - **Overlay** lets you draw a rectangle around a detail such as an ammo counter. Move and resize the gold box on the source to change what you see. Drag it in the portrait preview to place or scale it.
 - **Stacked** fills a second panel with the detail. Drag the divider to adjust the split, or move the panel above or below the main shot. Each panel crops to fill its space without stretching.
+- **Both** combines a stacked panel with a floating overlay. Choose **Stacked panel** or **Floating overlay** to edit each region independently. The main shot still follows your crop keyframes.
 
-**Apply layout** saves the arrangement as one undoable change. Both views play the same frame. The detail stays in a fixed source position within the section. Use **Frame crop** to reframe the main shot, or **Use global layout** to remove a section's layout override.
+**Apply layout** saves the arrangement as one undoable change. All views play the same frame. Each detail stays in a fixed source position within the section. Use **Frame crop** to reframe the main shot, or **Use global layout** to remove a section's layout override.
 
 ### Animate a crop
 
@@ -167,6 +168,8 @@ The editor searches common native, Flatpak and Snap Steam locations on Linux, an
 Edits and settings are JSON files in `$XDG_CONFIG_HOME/steam-recording-studio` (usually `~/.config/steam-recording-studio`) on Linux and `%APPDATA%\steam-recording-studio` on Windows. Use `--state-dir` to choose another location. Undo history is local to the open recording. When you reopen a recording, choose whether to resume the saved edit or start with the entire recording. **Use full recording** clears the saved edit. You can reopen an unedited recording without a prompt until you make another edit. Resume restores the playhead paused, selection, zoom, audio track, sections and settings. If Steam only appended footage, the new material appears as a final section.
 
 The editor compares the timeline origin and fragment names, start times, sizes, file IDs and timestamps for every track. This metadata check avoids rereading gigabytes of video. If footage was removed, replaced or cannot be verified, the editor opens without applying old cuts. Older saves without fragment metadata are also treated as unverified. Look for an `.unverified-*.json` backup alongside the edit.
+
+The editor checks the open recording for new Steam markers and screenshots every four seconds. Steam may wait until a game exits to write the timeline. On a failed first load, the editor reads the recording manifest again and retries once with a fresh playback cache.
 
 For seeking, the editor temporarily remuxes about a minute of source fragments at a time without re-encoding them. The editor prepares the next minute ahead of time. A large jump or a switch between minutes can still cause a short pause. If frames stop arriving during playback, the player tries to resume and then reloads the current minute. If recovery fails, press **Play** to retry. Frame stepping uses presentation timestamps when available. If Steam has deleted fragments in the middle of a recording, the editor reports the gap and skips that recording.
 

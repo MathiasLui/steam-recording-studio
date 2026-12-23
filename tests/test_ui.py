@@ -128,6 +128,25 @@ class InteractionTests(unittest.TestCase):
             output.detail_rect().width() / output.detail_rect().height(),
         )
 
+        panel = dialog.value
+        dialog.modes['combined'].click()
+        self.app.processEvents()
+        self.assertEqual(dialog.active.mode, 'overlay')
+        drag(source, source.detail_rect().center(), QPoint(-15, -12))
+        overlay = dialog.active
+        self.assertEqual(dialog.value.region, panel.region)
+        self.assertNotEqual(dialog.value.second, panel.second)
+        dialog.panel_button.click()
+        self.app.processEvents()
+        # A divider drag may already round to 42% on some display sizes.
+        dialog.slider.setValue(60)
+        dialog.slider.setValue(42)
+        self.assertAlmostEqual(dialog.value.share, 0.42)
+        self.assertEqual(dialog.value.second, overlay.region)
+        dialog.overlay_button.click()
+        self.assertEqual(dialog.active.region, overlay.region)
+        self.assertEqual(dialog.value.mode, 'combined')
+
     def test_crop_resize_and_axis_lock(self):
         canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
         canvas.resize(668, 388)

@@ -3,7 +3,7 @@
 import itertools
 import math
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from uuid import uuid4
 
 CHANNELS = {'Brightness': (-75, 75, 0), 'Contrast': (0, 250, 100), 'Gamma': (25, 300, 100)}
@@ -83,23 +83,44 @@ def interpolate(curve, progress):
 
 @dataclass(frozen=True)
 class Layout:
-    """Static second view from the same frame. Coordinates are fractions of each image."""
+    """Portrait views from the same frame. Coordinates are fractions of each image."""
 
     mode: str = 'single'
     region: tuple = (0.03, 0.63, 0.29, 0.32)
     inset: tuple = (0.05, 0.05, 0.46)
     share: float = 1 / 3
     above: bool = False
+    # In a combined layout the first region fills a panel and the second floats.
+    second: tuple = (0.68, 0.74, 0.29, 0.20)
+
+    def with_mode(self, mode):
+        if (self.mode == 'overlay') != (mode == 'overlay'):
+            return replace(self, mode=mode, region=self.second, second=self.region)
+        return replace(self, mode=mode)
+
+    @property
+    def layers(self):
+        if self.mode == 'combined':
+            return (self.with_mode('stack'), self.with_mode('overlay'))
+        return () if self.mode == 'single' else (self,)
+
+    @property
+    def stacked(self):
+        return self.mode in ('stack', 'combined')
 
     @classmethod
     def read(cls, data):
         result = cls(**data)
-        x, y, w, h = map(float, result.region)
+
+        def region(values):
+            x, y, w, h = map(float, values)
+            if not (0 <= x < x + w <= 1.000001 and 0 <= y < y + h <= 1.000001):
+                raise ValueError('Invalid portrait region')
+            return x, y, w, h
+
         left, top, size = map(float, result.inset)
         if not (
-            result.mode in ('single', 'overlay', 'stack')
-            and 0 <= x < x + w <= 1.000001
-            and 0 <= y < y + h <= 1.000001
+            result.mode in ('single', 'overlay', 'stack', 'combined')
             and 0 <= left <= 1
             and 0 <= top <= 1
             and 0.05 <= size <= 1
@@ -107,17 +128,24 @@ class Layout:
             and isinstance(result.above, bool)
         ):
             raise ValueError('Invalid portrait layout')
-        return cls(result.mode, (x, y, w, h), (left, top, size), result.share, result.above)
+        return cls(
+            result.mode,
+            region(result.region),
+            (left, top, size),
+            result.share,
+            result.above,
+            region(result.second),
+        )
 
     @property
     def main_aspect(self):
-        return (9 / 16) / (1 - self.share) if self.mode == 'stack' else 9 / 16
+        return (9 / 16) / (1 - self.share) if self.stacked else 9 / 16
 
     def detail(self, width, height):
         """Return the sampled pixel rectangle and its destination on a unit portrait canvas."""
         x, y, w, h = self.region
         x, y, w, h = x * width, y * height, w * width, h * height
-        if self.mode == 'stack':
+        if self.stacked:
             aspect = (9 / 16) / self.share
             cw, ch = min(w, h * aspect), min(h, w / aspect)
             return (x + (w - cw) / 2, y + (h - ch) / 2, cw, ch), (
@@ -133,7 +161,7 @@ class Layout:
         return (x, y, w, h), (min(left, 1 - dw), min(top, 1 - dh), dw, dh)
 
     def main_rect(self):
-        if self.mode != 'stack':
+        if not self.stacked:
             return (0, 0, 1, 1)
         return (0, self.share if self.above else 0, 1, 1 - self.share)
 

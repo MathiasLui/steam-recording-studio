@@ -522,8 +522,14 @@ class MediaIntegrationTests(unittest.TestCase):
 
     def test_layout_pixels(self):
         record = self.recording()
-        for mode, above in [('stack', False), ('stack', True), ('overlay', False)]:
-            layout = Layout(mode, region=(0.7, 0.2, 0.25, 0.4), inset=(0.25, 0.7, 0.5), above=above)
+        for mode, above in [('stack', False), ('stack', True), ('overlay', False), ('combined', False)]:
+            layout = Layout(
+                mode,
+                region=(0.7, 0.2, 0.25, 0.4),
+                inset=(0.25, 0.7, 0.5),
+                above=above,
+                second=(0.05, 0.2, 0.25, 0.4),
+            )
             settings = ExportSettings(portrait=True, crop=(0.1, 0.5, 1), layout=layout)
             target = self.root / f'{mode}-{above}.mp4'
             Runner().run(
@@ -536,6 +542,11 @@ class MediaIntegrationTests(unittest.TestCase):
                     target,
                 ]
             )
+            if mode == 'combined':
+                # Main shot (red), panel (blue) and independent red inset on top.
+                for x, y, channel in [(50, 20, 0), (4, 150, 2), (50, 150, 0)]:
+                    self.assertGreater(self.pixel(target, 0.2, f'crop=4:4:{x}:{y}')[channel], 210)
+                continue
             for y, channel in [(20, 2 if above else 0), (150, 0 if above else 2)]:
                 self.assertGreater(self.pixel(target, 0.2, f'crop=4:4:50:{y}')[channel], 210)
             if mode == 'overlay':
@@ -552,7 +563,7 @@ class MediaIntegrationTests(unittest.TestCase):
         parts[1].change_curve(0, 'both')
         parts[1].change_curve(1, 'out')
         parts[0].layout = Layout('overlay')
-        settings = ExportSettings(sections=parts, portrait=True, layout=Layout('stack'))
+        settings = ExportSettings(sections=parts, portrait=True, layout=Layout('combined'))
         out = self.root / 'vertical.mp4'
         export_video(Runner(), source, [s.bounds for s in parts], out, settings)
         original, encoded, sample = quality_sample(
