@@ -402,6 +402,7 @@ class Viewer(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.touring = False
         self.holding = False
         self.stack = QStackedLayout(self)
         self.native = QVideoWidget()
@@ -528,6 +529,7 @@ class Viewer(QWidget):
         # Native video windows can obscure sibling controls on some platforms.
         if (
             self.holding
+            or self.touring
             or self.fullscreen
             or self.canvas.aspect
             or self.canvas.zoom > 1

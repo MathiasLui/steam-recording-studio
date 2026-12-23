@@ -81,6 +81,7 @@ from .share import ShareDialog
 from .shortcuts import ShortcutDialog, register
 from .silence import SilenceDialog
 from .timeline import GOLD, PURPLE, Overview, Timeline
+from .tour import Tour
 from .viewer import QualityDialog, Viewer
 from .widgets import Choice, SpeedBox, icon, tool
 
@@ -245,6 +246,7 @@ class MainWindow(QMainWindow):
             self.config = json.loads(self.config_path.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             self.config = {}
+        first_run = not self.config.get('tour_seen', self.config_path.is_file())
         self.extra = list(dict.fromkeys([*self.config.get('folders', []), *map(str, extra)]))
         self.temp = tempfile.TemporaryDirectory(
             prefix='steam-recording-studio-', ignore_cleanup_errors=True
@@ -316,6 +318,9 @@ class MainWindow(QMainWindow):
         self.build_ui()
         self.bindings = register(self)
         self.restore_settings()
+        self.tour = Tour(self)
+        if first_run:
+            QTimer.singleShot(0, self.tour.start)
         QApplication.instance().installEventFilter(self)
         self.set_busy_controls()
         QTimer.singleShot(50, self.scan)
@@ -340,6 +345,8 @@ class MainWindow(QMainWindow):
         header.addWidget(self.undo_button)
         header.addWidget(self.redo_button)
         header.addStretch()
+        self.tour_button = button('Quick tour', lambda: self.tour.start())
+        header.addWidget(self.tour_button)
         header.addWidget(button('Shortcuts   F1', self.help))
         outer.addLayout(header)
         split = QSplitter(Qt.Horizontal)
@@ -361,7 +368,8 @@ class MainWindow(QMainWindow):
         row.addStretch()
         self.refresh = tool('refresh', 'Refresh library', self.scan)
         row.addWidget(self.refresh)
-        row.addWidget(tool('add', 'Add recording folder', self.add_folder))
+        self.add_folder_button = tool('add', 'Add recording folder', self.add_folder)
+        row.addWidget(self.add_folder_button)
         lib.addLayout(row)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Search games or dates…')
@@ -606,7 +614,9 @@ class MainWindow(QMainWindow):
             ('Reset edit', 'Restore the full recording', self.full_recording),
         ]:
             action = button(title, fn)
-            if title == 'Add section':
+            if title == 'Keep only':
+                self.keep_button = action
+            elif title == 'Add section':
                 self.add_button = action
                 action.setMinimumWidth(action.fontMetrics().horizontalAdvance('Extend section') + 22)
                 tip = 'Add missing footage · A   /   Hold Shift to extend and merge · Shift+A'
@@ -1861,6 +1871,12 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         if (
+            self.tour.isVisible()
+            and QApplication.activeModalWidget() is None
+            and self.tour.filter_input(obj, event)
+        ):
+            return True
+        if (
             event.type() == QEvent.MouseButtonPress
             and event.button() == Qt.MiddleButton
             and obj is self.cuts_list.viewport()
@@ -2549,6 +2565,7 @@ class MainWindow(QMainWindow):
     def set_busy_controls(self):
         ready = self.playlist is not None
         busy = self.runner is not None
+        self.tour_button.setEnabled(not busy)
         self.undo_button.setEnabled(bool(self.history))
         self.redo_button.setEnabled(bool(self.future))
         self.prev_marker.setEnabled(bool(self.highlights()))

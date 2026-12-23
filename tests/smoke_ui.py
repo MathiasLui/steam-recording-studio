@@ -75,6 +75,20 @@ def generate(root):
 
 def exercise(window):
     timeline = window.timeline
+    tour = window.tour
+    yield lambda: tour.isVisible()
+    tour.next.click()
+    assert tour.index == 1
+    tour.back.click()
+    assert tour.index == 0
+    QTest.keyClick(tour, Qt.Key_Escape)
+    assert not tour.isVisible() and json.loads(window.config_path.read_text())['tour_seen']
+    window.tour_button.click()
+    for i in range(len(tour.steps)):
+        assert tour.isVisible() and tour.index == i and tour.spot.isValid()
+        assert not tour.panel.geometry().intersects(tour.spot), i
+        tour.next.click()
+    assert not tour.isVisible() and not window.video.touring
     yield lambda: window.current_window and not window.loading_source
     assert window.playlist.has_audio and window.player.hasAudio()
     assert window.retried_open
@@ -393,8 +407,9 @@ def exercise(window):
     window.scope.setCurrentIndex(0)
     crop.apply_layout(Layout('combined', share=0.4))
     with patch.object(QInputDialog, 'getText', return_value=('Face camera', True)):
-        crop.save_preset('123')
-        crop.save_preset('*')
+        crop.populate_save_menu()
+        for action in crop.save_menu.actions():
+            action.trigger()
     saved = json.loads(window.config_path.read_text())['crop_presets']
     assert saved['123']['Face camera'] == saved['*']['Face camera']
     window.undo()
@@ -404,7 +419,7 @@ def exercise(window):
     window.recording.appid = '123'
     crop.populate_presets()
     assert sum(a.text() == 'Face camera' for a in crop.preset_menu.actions()) == 2
-    crop.apply_preset(saved['123']['Face camera'])
+    next(a for a in crop.preset_menu.actions() if a.text() == 'Face camera').trigger()
     assert canvas.composition.mode == 'combined' and canvas.composition.share == 0.4
     window.undo()
     assert canvas.composition.mode == 'single'
