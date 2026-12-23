@@ -33,7 +33,6 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -405,14 +404,12 @@ class MainWindow(QMainWindow):
         row.addWidget(self.change_section)
         lib.addLayout(row)
         row = QHBoxLayout()
-        self.clip_rate = Choice()
+        self.clip_rate = SpeedBox()
         self.clip_sound = Choice()
-        for value in (0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
-            self.clip_rate.addItem(f'{value:g}×', value)
         for name, value in [('Keep pitch', 'preserve'), ('Shift pitch', 'pitch'), ('Mute', 'mute')]:
             self.clip_sound.addItem(name, value)
         for combo, tip in [
-            (self.clip_rate, 'Section speed for playback and export'),
+            (self.clip_rate, 'Section speed for playback and export · Scroll to adjust'),
             (self.clip_sound, 'Selected section audio'),
         ]:
             combo.setToolTip(tip)
@@ -496,6 +493,7 @@ class MainWindow(QMainWindow):
         self.timeline.seek.connect(self.seek_to)
         self.video.rail.timeline = self.timeline
         self.video.rail.seek.connect(self.seek_to)
+        self.video.rail.markerClicked.connect(self.jump_highlight)
         self.video.playRequested.connect(self.toggle_play)
         self.player.playbackStateChanged.connect(
             lambda _: self.video.transport.setIcon(icon('pause' if self.player.isPlaying() else 'play'))
@@ -524,19 +522,23 @@ class MainWindow(QMainWindow):
         self.prev_marker = tool('left', 'Previous highlight  ·  Shift+←', lambda: self.highlight(-1))
         self.next_marker = tool('right', 'Next highlight  ·  Shift+→', lambda: self.highlight(1))
         row.addWidget(self.prev_marker)
-        for name, title, color in [('marker', 'Marker', GOLD), ('photo', 'Screenshot', PURPLE)]:
-            symbol = QLabel()
-            symbol.setPixmap(icon(name, color).pixmap(15, 15))
-            row.addWidget(symbol)
-            if name == 'photo':
-                self.screenshots = QCheckBox('Screenshots')
-                self.screenshots.setChecked(self.config.get('screenshots', False))
-                self.screenshots.setToolTip('Include screenshots when jumping between highlights')
-                self.screenshots.toggled.connect(self.toggle_screenshots)
-                row.addWidget(self.screenshots)
-            else:
-                row.addWidget(label(title, 'subtitle'))
-            row.addSpacing(5)
+        marker = QLabel()
+        marker.setPixmap(icon('marker', GOLD).pixmap(16, 16))
+        row.addWidget(marker)
+        row.addWidget(label('Markers', 'subtitle'))
+        row.addSpacing(2)
+        self.screenshots = QPushButton(icon('photo', PURPLE), 'Screenshots')
+        self.screenshots.setCheckable(True)
+        self.screenshots.setChecked(self.config.get('screenshots', False))
+        self.screenshots.setAccessibleName('Include screenshots when skipping')
+        self.screenshots.setStyleSheet(
+            'QPushButton {padding:4px 7px;color:#a6b3c5;background:#151e29;}'
+            'QPushButton:hover {border-color:#ce9aff;}'
+            'QPushButton:checked {background:#3d2954;color:#f6eeff;border-color:#ce9aff;}'
+        )
+        self.screenshots.toggled.connect(self.toggle_screenshots)
+        self.screenshot_state(self.screenshots.isChecked())
+        row.addWidget(self.screenshots)
         row.addWidget(self.next_marker)
         row.addStretch()
         self.silence_button = button('Silence…', self.review_silence)
@@ -1681,7 +1683,16 @@ class MainWindow(QMainWindow):
         self.timeline.update()
         self.set_source_position(position, False)
 
+    def screenshot_state(self, enabled):
+        self.screenshots.setText('Screenshots on' if enabled else 'Screenshots off')
+        self.screenshots.setToolTip(
+            'Jump to markers and screenshots'
+            if enabled
+            else 'Jump to markers only · Click to include screenshots'
+        )
+
     def toggle_screenshots(self, enabled):
+        self.screenshot_state(enabled)
         self.config['screenshots'] = enabled
         self.set_busy_controls()
         self.save_settings()

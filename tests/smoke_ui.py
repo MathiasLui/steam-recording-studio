@@ -9,7 +9,8 @@ import traceback
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QModelIndex, QPoint, Qt, QTimer
+from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
 
@@ -139,6 +140,11 @@ def exercise(window):
     QTest.mouseClick(rail, Qt.LeftButton, pos=QPoint(12 + round(rail.track_width() / 5), 16))
     yield lambda: abs(window.source_position() - 26) < 0.3
     assert not window.player.isPlaying()
+    mark = QPoint(12 + round(rail.track_width() * 5 / timeline.duration), rail.height() // 2 - 12)
+    assert rail.marker_at(mark)[1] == 'Marker'
+    QTest.mouseClick(rail, Qt.LeftButton, pos=mark)
+    yield lambda: abs(window.source_position() - 5) < 0.065
+    assert not window.player.isPlaying()
     yield lambda: not rail.isVisible()
     QTest.mouseMove(window.video.canvas, QPoint(68, 64))
     yield lambda: rail.isVisible()
@@ -178,6 +184,23 @@ def exercise(window):
     window.add_selection()
     assert len(window.edit.kept()) == 3
     window.pick_section(1)
+    box = window.clip_rate
+    QApplication.sendEvent(
+        box,
+        QWheelEvent(
+            QPointF(),
+            QPointF(),
+            QPoint(),
+            QPoint(0, 120),
+            Qt.NoButton,
+            Qt.NoModifier,
+            Qt.ScrollUpdate,
+            False,
+        ),
+    )
+    assert window.edit.sections[1].speed == 1.25
+    window.undo()
+    assert window.edit.sections[1].speed == 1
     window.clip_rate.setCurrentIndex(window.clip_rate.findData(0.5))
     window.clip_sound.setCurrentIndex(2)
     window.change_replay()

@@ -345,6 +345,26 @@ class MediaIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(self.recording().markers, [(1, 'Screenshot', 'Still'), (2, 'Marker', 'Win')])
 
+    def test_steam_timeline_with_date_attached_to_appid(self):
+        r = self.recording()
+        folder = self.folder.parent.parent / 'timelines'
+        folder.mkdir(exist_ok=True)
+        for appid in ('123', '1234'):
+            path = folder / f'timeline_{appid}20261026_120000.json'
+            self.addCleanup(path.unlink, missing_ok=True)
+            data = {
+                'daterecorded': r.date.timestamp() - 19,
+                'entries': [
+                    {'type': 'usermarker', 'time': 21800, 'title': appid},
+                    {'type': 'screenshot', 'time': 22200, 'title': 'shot' + appid},
+                ],
+            }
+            path.write_text(json.dumps(data))
+        hits = self.recording().markers
+        self.assertIn((0.8, 'Marker', '123'), [(round(t, 1), k, n) for t, k, n in hits])
+        self.assertIn('shot123', [m[2] for m in hits])
+        self.assertFalse(any(m[2].endswith('1234') for m in hits))
+
     def test_markers_during_a_live_timeline_write(self):
         from steam_saver.discovery import read_markers
 

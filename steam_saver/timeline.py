@@ -19,6 +19,21 @@ OUTPUT = 117
 HEIGHT = 32
 
 
+def draw_marker(p, x, y, kind):
+    p.setPen(Qt.NoPen)
+    if kind == 'Screenshot':
+        p.setBrush(QColor(PURPLE))
+        p.drawRoundedRect(QRectF(x - 6, y - 4, 12, 9), 2, 2)
+        p.drawRect(QRectF(x - 3, y - 6, 6, 3))
+        p.setBrush(QColor('#171f2d'))
+        p.drawEllipse(QPointF(x, y), 2.4, 2.4)
+    else:
+        p.setBrush(QColor(GOLD))
+        p.drawPolygon(
+            QPolygonF([QPointF(x + dx, y + dy) for dx, dy in [(0, -6), (6, 0), (0, 6), (-6, 0)]])
+        )
+
+
 class Timeline(QWidget):
     keyPicked = Signal(object, object)
     keysMoved = Signal(object, object)
@@ -260,20 +275,7 @@ class Timeline(QWidget):
             x = self.x(t)
             if not 16 <= x <= self.width() - 16:
                 continue
-            p.setPen(Qt.NoPen)
-            if kind == 'Screenshot':
-                p.setBrush(QColor(PURPLE))
-                p.drawRoundedRect(QRectF(x - 6, 34, 12, 9), 2, 2)
-                p.drawRect(QRectF(x - 3, 32, 6, 3))
-                p.setBrush(QColor('#171f2d'))
-                p.drawEllipse(QPointF(x, 38), 2.4, 2.4)
-            else:
-                p.setBrush(QColor(GOLD))
-                p.drawPolygon(
-                    QPolygonF(
-                        [QPointF(x + dx, 25 + dy) for dx, dy in [(0, -6), (6, 0), (0, 6), (-6, 0)]]
-                    )
-                )
+            draw_marker(p, x, 38 if kind == 'Screenshot' else 25, kind)
         x = self.x(self.position)
         if 17 <= x <= self.width() - 17:
             p.setPen(Qt.NoPen)

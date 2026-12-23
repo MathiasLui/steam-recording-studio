@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from .composition import draw_layout
 from .edit import Layout, portrait_box, timecode
+from .timeline import draw_marker
 from .widgets import icon, tool
 
 
@@ -285,6 +286,7 @@ class SeekRail(QWidget):
     """A full-duration scrubber independent of the editor's viewport and selection."""
 
     seek = Signal(float)
+    markerClicked = Signal(float)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -293,6 +295,19 @@ class SeekRail(QWidget):
         self.hover = None
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName('Fullscreen scrubber')
+
+    def marker_at(self, point):
+        t = self.timeline
+        if not t or not t.isEnabled() or abs(point.y() - self.height() / 2) < 5:
+            return None
+        scale = self.track_width() / t.duration
+        shot = point.y() > self.height() / 2
+
+        def distance(m):
+            return abs(12 + m[0] * scale - point.x())
+
+        near = [m for m in t.markers if (m[1] == 'Screenshot') == shot and distance(m) <= 8]
+        return min(near, key=distance, default=None)
 
     def fraction(self, x):
         return min(1, max(0, (x - 12) / max(1, self.track_width())))
@@ -308,6 +323,10 @@ class SeekRail(QWidget):
             or e.position().x() > self.track_width() + 24
         ):
             return
+        marker = self.marker_at(e.position())
+        if marker:
+            self.markerClicked.emit(marker[0])
+            return
         self.dragging = True
         self.last = e.position().x()
         if e.modifiers() & Qt.ShiftModifier:
@@ -318,7 +337,15 @@ class SeekRail(QWidget):
 
     def mouseMoveEvent(self, e):
         x = e.position().x()
-        self.hover = self.fraction(x) if x <= self.track_width() + 24 else None
+        marker = None if self.dragging else self.marker_at(e.position())
+        self.setToolTip(f'{marker[1]} · {timecode(marker[0], True)}' if marker else '')
+        self.hover = (
+            marker[0] / self.timeline.duration
+            if marker
+            else self.fraction(x)
+            if x <= self.track_width() + 24
+            else None
+        )
         if self.dragging:
             step = 0.1 if e.modifiers() & Qt.ShiftModifier else 1
             delta = step * (x - self.last) / max(1, self.track_width())
@@ -350,10 +377,7 @@ class SeekRail(QWidget):
         for a, b in t.sections:
             p.fillRect(QRectF(12 + a * scale, y - 2, (b - a) * scale, 4), QColor('#58dbe3'))
         for at, kind, _ in t.markers:
-            p.fillRect(
-                QRectF(11 + at * scale, y - 9, 2, 5),
-                QColor('#bd99ff' if kind == 'Screenshot' else '#ffcf6e'),
-            )
+            draw_marker(p, 12 + at * scale, y + (12 if kind == 'Screenshot' else -12), kind)
         pos = self.value * t.duration if self.dragging else t.position
         p.setPen(Qt.NoPen)
         p.setBrush(Qt.white)
@@ -401,7 +425,7 @@ class Viewer(QWidget):
             'QWidget#navigation {background:rgba(9,16,24,222);border-radius:6px;}'
         )
         bar = QHBoxLayout(self.navigation)
-        bar.setContentsMargins(6, 4, 0, 4)
+        bar.setContentsMargins(6, 0, 0, 0)
         self.transport = tool('play', 'Play or pause', self.playRequested.emit)
         self.transport.setFocusPolicy(Qt.NoFocus)
         self.rail = SeekRail(self.navigation)
@@ -446,7 +470,7 @@ class Viewer(QWidget):
             max(0, self.width() - button.width() - 12), max(0, self.height() - button.height() - 12)
         )
 
-        self.navigation.setGeometry(12, button.y() - 4, max(1, button.x() - 20), button.height() + 8)
+        self.navigation.setGeometry(12, button.y() - 7, max(1, button.x() - 20), button.height() + 14)
 
     def show_overlay(self):
         if self.fullscreen_button.isHidden() or (self.fullscreen and self.navigation.isHidden()):

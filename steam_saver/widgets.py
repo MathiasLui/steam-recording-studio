@@ -80,7 +80,10 @@ class SpeedBox(QComboBox):
         self.setCurrentIndex(max(0, min(self.count() - 1, self.currentIndex() + direction)))
 
     def wheelEvent(self, event):
+        previous = self.currentIndex()
         self.step(1 if event.angleDelta().y() > 0 else -1)
+        if previous != self.currentIndex():
+            self.activated.emit(self.currentIndex())
         event.accept()
 
 

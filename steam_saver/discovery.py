@@ -328,7 +328,12 @@ def read_markers(record):
         directory = parent / 'timelines'
         if not directory.is_dir():
             continue
-        for path in directory.glob(f'timeline_{record.appid}_*.json'):
+        # Steam often appends the UTC date directly to the app ID. Match
+        # exactly eight digits to avoid taking events from a longer app ID.
+        prefix = f'timeline_{record.appid}'
+        for path in directory.glob(prefix + '*.json'):
+            if not re.fullmatch(r'(?:_.*|[0-9]{8}_[0-9]{6})', path.stem[len(prefix) :]):
+                continue
             try:
                 data = json.loads(path.read_text(encoding='utf-8-sig'))
                 origin = float(data['daterecorded']) - record.date.timestamp() - record.source_offset
