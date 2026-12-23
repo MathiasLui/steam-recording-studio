@@ -2,14 +2,17 @@
 
 import itertools
 from bisect import bisect_right
+from dataclasses import asdict
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSlider,
     QVBoxLayout,
@@ -17,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .composition import MODES, LayoutDialog
-from .edit import EASING, output_width, portrait_box, timecode
+from .edit import EASING, Layout, output_width, portrait_box, timecode
 from .widgets import icon, tool
 
 
@@ -36,6 +39,20 @@ class CropPanel(QWidget):
         canvas.cropEnd.connect(window.end_change)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.presets = QPushButton('Crop presets')
+        self.preset_menu = QMenu(self.presets)
+        self.preset_menu.aboutToShow.connect(self.populate_presets)
+        self.presets.setMenu(self.preset_menu)
+        self.presets.setToolTip('Apply a saved frame and layout to the selected scope')
+        self.save_preset_button = QPushButton('Save…')
+        self.save_preset_button.setToolTip('Save the current frame and layout without animation')
+        self.save_menu = QMenu(self.save_preset_button)
+        self.save_menu.aboutToShow.connect(self.populate_save_menu)
+        self.save_preset_button.setMenu(self.save_menu)
+        row.addWidget(self.presets, 1)
+        row.addWidget(self.save_preset_button)
+        layout.addLayout(row)
         row = QHBoxLayout()
         self.enabled = QCheckBox('Vertical 9:16')
         self.enabled.setToolTip('Use a portrait canvas for the entire export')
@@ -109,6 +126,126 @@ class CropPanel(QWidget):
         self.reset = QPushButton()
         self.reset.clicked.connect(self.clear)
         options.addWidget(self.reset)
+
+    def preset_groups(self):
+        record = self.window.recording
+        if record and record.appid != 'unknown':
+            yield record.appid, record.game
+        yield '*', 'All games'
+
+    def populate_save_menu(self):
+        self.save_menu.clear()
+        for key, title in self.preset_groups():
+            action = self.save_menu.addAction('Save for ' + title.replace('&', '&&') + '…')
+            action.triggered.connect(lambda _, k=key: self.save_preset(k))
+
+    def populate_presets(self):
+        menu = self.preset_menu
+        menu.clear()
+        presets = self.window.config.get('crop_presets', {})
+        items = []
+        for key, title in self.preset_groups():
+            entries = presets.get(key, {})
+            if not entries:
+                continue
+            menu.addSection(title.replace('&', '&&'))
+            for name in sorted(entries, key=str.casefold):
+                data = entries[name]
+                mode = data.get('layout', {}).get('mode', 'single')
+                if mode not in MODES:
+                    continue
+                action = menu.addAction(icon(mode), name.replace('&', '&&'))
+                action.setToolTip(MODES[mode])
+                action.triggered.connect(lambda _, d=data: self.apply_preset(d))
+                items.append((key, title, name))
+        if not items:
+            menu.addAction('No saved crops yet').setEnabled(False)
+            menu.addAction('Enable 9:16 and choose Save…').setEnabled(False)
+            return
+        menu.addSeparator()
+        remove = menu.addMenu('Delete preset')
+        for key, title, name in items:
+            action = remove.addAction(f'{name}  ·  {title}'.replace('&', '&&'))
+            action.triggered.connect(lambda _, k=key, n=name: self.delete_preset(k, n))
+
+    def save_preset(self, key):
+        w = self.window
+        if not w.edit or not w.edit.portrait:
+            return
+        w.player.pause()
+        frame = self.window.video.canvas.crop
+        layout = self.window.video.canvas.composition
+        name, ok = QInputDialog.getText(self, 'Save crop preset', 'Name for this frame and layout')
+        name = name.strip()
+        if not ok or not name:
+            return
+        group = w.config.setdefault('crop_presets', {}).setdefault(key, {})
+        if (
+            name in group
+            and QMessageBox.question(
+                self,
+                'Replace preset',
+                'Replace the existing crop preset?',
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        group[name] = {'frame': frame, 'layout': asdict(layout)}
+        w.save_settings()
+        w.statusBar().showMessage(f'Saved crop preset · {name}', 3000)
+
+    def delete_preset(self, key, name):
+        if (
+            QMessageBox.question(
+                self,
+                'Delete preset',
+                'Delete this saved preset? Existing edits will stay unchanged.',
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        ):
+            self.window.config['crop_presets'][key].pop(name, None)
+            self.window.save_settings()
+
+    def apply_preset(self, data):
+        w = self.window
+        try:
+            x, y, size = map(float, data['frame'])
+            if not (0 <= x <= 1 and 0 <= y <= 1 and 0.1 <= size <= 1):
+                raise ValueError('Invalid framing')
+            layout = Layout.read(data['layout'])
+        except (TypeError, KeyError, ValueError, OverflowError):
+            w.show_error('This crop preset could not be read.')
+            return
+        w.player.pause()
+        clip = self.target()
+        if (
+            clip
+            and clip.keys
+            and QMessageBox.question(
+                self,
+                'Replace crop animation',
+                'Replace the crop keys in this section with the saved frame?',
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        with w.changing():
+            self.forget_draft()
+            w.edit.portrait = True
+            target = clip or w.edit
+            if clip:
+                clip.keys.clear()
+                clip.curves.clear()
+            target.crop = (x, y, size)
+            target.layout = layout
+            self.editing.setChecked(False)
+            self.changed()
 
     def open_layout(self):
         w = self.window
@@ -305,6 +442,7 @@ class CropPanel(QWidget):
         )
         with QSignalBlocker(self.enabled):
             self.enabled.setChecked(enabled)
+        self.save_preset_button.setEnabled(enabled)
         self.layout_button.setVisible(enabled)
         target = self.target()
         self.inherit.setVisible(bool(enabled and target and target.layout))

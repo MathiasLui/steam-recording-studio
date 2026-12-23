@@ -391,6 +391,24 @@ def exercise(window):
     window.undo()
     assert canvas.composition.mode == 'single'
     window.scope.setCurrentIndex(0)
+    crop.apply_layout(Layout('combined', share=0.4))
+    with patch.object(QInputDialog, 'getText', return_value=('Face camera', True)):
+        crop.save_preset('123')
+        crop.save_preset('*')
+    saved = json.loads(window.config_path.read_text())['crop_presets']
+    assert saved['123']['Face camera'] == saved['*']['Face camera']
+    window.undo()
+    window.recording.appid = '456'
+    crop.populate_presets()
+    assert sum(a.text() == 'Face camera' for a in crop.preset_menu.actions()) == 1
+    window.recording.appid = '123'
+    crop.populate_presets()
+    assert sum(a.text() == 'Face camera' for a in crop.preset_menu.actions()) == 2
+    crop.apply_preset(saved['123']['Face camera'])
+    assert canvas.composition.mode == 'combined' and canvas.composition.share == 0.4
+    window.undo()
+    assert canvas.composition.mode == 'single'
+    crop.editing.setChecked(True)
     for point, delta in [
         (canvas.crop_rect().center(), QPoint(30, 0)),
         (canvas.crop_rect().bottomRight(), QPoint(-20, -40)),
