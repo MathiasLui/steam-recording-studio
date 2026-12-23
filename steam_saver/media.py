@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .discovery import Recording
-from .edit import Layout, Section, eased, portrait_box
+from .edit import Layout, Section, eased, output_width, portrait_box
 from .runtime import executable, subprocess_flags, tool_environment
 
 
@@ -175,6 +175,7 @@ class ExportSettings:
 
     sections: tuple[Section, ...] = ()
     clip: Section | None = None
+    aspect: float = 0
     portrait: bool = False
     crop: tuple = (0.5, 0.5, 1.0)
 
@@ -184,9 +185,12 @@ class ExportSettings:
     def composition(self):
         return self.clip.layout if self.clip and self.clip.layout else self.layout
 
+    def display_width(self, record):
+        return output_width(record.video.height, self.aspect) if self.aspect else record.video.width
+
     def framing_filter(self, record, start):
         aspect = self.composition.main_aspect
-        width, height = record.video.width, record.video.height
+        width, height = self.display_width(record), record.video.height
         keys = self.clip.keys if self.clip else []
         if len(keys) < 2:
             frame = self.clip.framing(start, self.crop) if self.clip else self.crop
@@ -287,7 +291,7 @@ class ExportSettings:
         main_h = height
         current = 'main'
         for i, layer in enumerate(layers):
-            region, (left, top, w, h) = layer.detail(record.video.width, record.video.height)
+            region, (left, top, w, h) = layer.detail(self.display_width(record), record.video.height)
             x, y, rw, rh = map(round, region)
             ew, eh = max(2, 2 * round(w * width / 2)), max(2, 2 * round(h * height / 2))
             graph.append(
@@ -331,9 +335,16 @@ class ExportSettings:
         )
         filters = [f'trim={trim}', 'settb=AVTB', f'setpts=(PTS-STARTPTS)/{self.speed}']
         filters.append(f'fps={record.fps:.8f}')
+        if self.aspect:
+            h = int(height or source_height) // 2 * 2
+            scale = f'scale={output_width(h, self.aspect)}:{h}:flags=lanczos'
+            if self.portrait:
+                filters.extend(
+                    [f'scale={self.display_width(record)}:{source_height}:flags=lanczos', 'setsar=1']
+                )
         if self.portrait:
             framing = self.framing_filter(record, start)
-            h = int(min(height or source_height, record.video.width * 16 / 9)) // 2 * 2
+            h = int(min(height or source_height, self.display_width(record) * 16 / 9)) // 2 * 2
             w = 2 * round(h * 9 / 32)
             if self.composition.mode == 'single':
                 filters.append(framing)

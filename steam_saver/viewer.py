@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .composition import draw_layout
-from .edit import Layout, portrait_box, timecode
+from .edit import Layout, output_width, portrait_box, timecode
 from .timeline import draw_marker
 from .widgets import icon, tool
 
@@ -42,6 +42,7 @@ class Canvas(QWidget):
         self.dividing = False
         self.table = None
         self.composition = Layout()
+        self.aspect = 0
         self.crop = None
         self.edit_crop = False
         self.drag_crop = False
@@ -54,6 +55,8 @@ class Canvas(QWidget):
     def source(self):
         if self.crop and not self.edit_crop:
             return QRectF(*portrait_box(self.image.width(), self.image.height(), self.crop))
+        if self.aspect and not self.image.isNull():
+            return QRectF(0, 0, output_width(self.image.height(), self.aspect), self.image.height())
         return QRectF(self.image.rect())
 
     def fit_scale(self):
@@ -225,7 +228,7 @@ class Canvas(QWidget):
 
     def draw_image(self, p, dest):
         if self.crop and not self.edit_crop:
-            draw_layout(p, dest, self.image, self.crop, self.composition)
+            draw_layout(p, dest, self.image, self.crop, self.composition, self.aspect)
         else:
             p.drawImage(dest, self.image)
 
@@ -526,6 +529,7 @@ class Viewer(QWidget):
         if (
             self.holding
             or self.fullscreen
+            or self.canvas.aspect
             or self.canvas.zoom > 1
             or self.canvas.table
             or self.canvas.crop

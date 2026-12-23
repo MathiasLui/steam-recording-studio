@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .composition import MODES, LayoutDialog
-from .edit import EASING, portrait_box, timecode
+from .edit import EASING, output_width, portrait_box, timecode
 from .widgets import icon, tool
 
 
@@ -122,6 +122,13 @@ class CropPanel(QWidget):
             return
         target = self.target()
         value = target.layout if target and target.layout else w.edit.layout
+        if w.video.canvas.aspect:
+            image = image.scaled(
+                output_width(image.height(), w.video.canvas.aspect),
+                image.height(),
+                Qt.IgnoreAspectRatio,
+                Qt.SmoothTransformation,
+            )
         dialog = LayoutDialog(w, image, w.video.canvas.crop, value, w.scope.currentText())
         if dialog.exec():
             self.apply_layout(dialog.value)
@@ -386,6 +393,8 @@ class CropPanel(QWidget):
         if self.target() and not clip:
             return
         width, height = w.recording.video.width, w.recording.video.height
+        if w.video.canvas.aspect:
+            width = output_width(height, w.video.canvas.aspect)
         size = max(0.1, min(1.0, size))
         left, top, bw, bh = portrait_box(
             width, height, (x, y, size), w.video.canvas.composition.main_aspect

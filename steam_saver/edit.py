@@ -7,6 +7,21 @@ from dataclasses import asdict, dataclass, field, replace
 from uuid import uuid4
 
 CHANNELS = {'Brightness': (-75, 75, 0), 'Contrast': (0, 250, 100), 'Gamma': (25, 300, 100)}
+ASPECTS = {
+    '16:9': 16 / 9,
+    '4:3': 4 / 3,
+    '16:10': 16 / 10,
+    '5:4': 5 / 4,
+    '21:9': 21 / 9,
+    '32:9': 32 / 9,
+    '1:1': 1.0,
+}
+
+
+def output_width(height, aspect):
+    return max(2, 2 * round(height * aspect / 2))
+
+
 DEFAULTS = {name: bounds[2] for name, bounds in CHANNELS.items()}
 
 

@@ -63,7 +63,7 @@ from .audio import analyze
 from .crop import CropPanel
 from .desktop import open_folder, open_terminal
 from .discovery import discover, parse_recording, read_markers
-from .edit import CHANNELS, DEFAULTS, Edit, Layout, Section, timecode
+from .edit import ASPECTS, CHANNELS, DEFAULTS, Edit, Layout, Section, timecode
 from .media import (
     ExportSettings,
     MediaError,
@@ -430,9 +430,30 @@ class MainWindow(QMainWindow):
         self.game_title = label('Choose a recording', 'game')
         self.game_title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta = label('', 'subtitle')
+        self.meta.setMinimumWidth(0)
+        self.meta.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         top.addWidget(self.game_title, 1)
         top.addWidget(self.meta)
         top.addSpacing(8)
+        self.stretch = QPushButton('Stretch')
+        self.stretch.setCheckable(True)
+        self.stretch.setStyleSheet(
+            'QPushButton:checked {background:#16424c;color:#aff7fa;border-color:#50c4cb;}'
+        )
+        self.stretch.setToolTip(
+            'Stretch the entire image in playback and export · Remembered for this game'
+        )
+        self.aspect = Choice()
+        self.aspect.addItems(list(ASPECTS))
+        self.aspect.setAccessibleName('Target aspect ratio for this game')
+        self.aspect.setToolTip(
+            'Choose a target ratio to enable stretch · Turn Stretch off for the original'
+        )
+        self.aspect.activated.connect(self.choose_aspect)
+        self.stretch.toggled.connect(self.change_aspect)
+        top.addWidget(self.stretch)
+        top.addWidget(self.aspect)
+        top.addSpacing(6)
         self.video = Viewer()
         canvas = self.video.canvas
         self.video_zoom = button('Fit', lambda: canvas.set_zoom(1))
@@ -600,6 +621,43 @@ class MainWindow(QMainWindow):
         bottom.addWidget(button('Play edit', self.preview_edit))
         content.addLayout(bottom)
         split.addWidget(center)
+
+    def load_aspect(self):
+        record = self.recording
+        saved = (
+            self.config.get('game_aspects', {}).get(record.appid, {})
+            if record.appid != 'unknown'
+            else {}
+        )
+        default = '4:3' if record.video.width * 9 == record.video.height * 16 else '16:9'
+        name = saved.get('ratio')
+        self.aspect.setCurrentText(name if name in ASPECTS else default)
+        with QSignalBlocker(self.stretch):
+            self.stretch.setChecked(bool(saved.get('enabled')))
+        self.apply_aspect()
+
+    def choose_aspect(self):
+        if self.stretch.isChecked():
+            self.change_aspect(True)
+        else:
+            self.stretch.setChecked(True)
+
+    def change_aspect(self, enabled):
+        if not self.recording:
+            return
+        if self.recording.appid != 'unknown':
+            self.config.setdefault('game_aspects', {})[self.recording.appid] = {
+                'enabled': enabled,
+                'ratio': self.aspect.currentText(),
+            }
+            self.save_settings()
+        self.apply_aspect()
+        self.settings_changed()
+
+    def apply_aspect(self):
+        self.video.canvas.aspect = ASPECTS[self.aspect.currentText()] if self.stretch.isChecked() else 0
+        self.video.sync()
+        self.video.canvas.update()
 
     def toggle_fullscreen(self):
         if self.pages.currentWidget() is self.video:
@@ -1022,6 +1080,7 @@ class MainWindow(QMainWindow):
         self.playback_request += 1
         self.switching = False
         self.recording = recording
+        self.load_aspect()
         self.retried_open = retry
         self.temp_speed = None
         self.apply_speed.hide()
@@ -2326,6 +2385,7 @@ class MainWindow(QMainWindow):
             bitrate_mbps=self.bitrate.value() if self.mode.currentIndex() == 1 else 0,
             limit_mb=self.limit.value() if self.mode.currentIndex() == 2 else 0,
             preset=self.preset.currentData(),
+            aspect=self.video.canvas.aspect,
             portrait=bool(self.edit and self.edit.portrait),
             layout=self.edit.layout if self.edit else Layout(),
             crop=self.edit.crop if self.edit else (0.5, 0.5, 1),
@@ -2504,6 +2564,8 @@ class MainWindow(QMainWindow):
         )
         self.quality_button.setEnabled(ready and not busy and self.valid_budget)
         self.audio_tracks.setEnabled(ready and not busy)
+        self.stretch.setEnabled(ready and not busy)
+        self.aspect.setEnabled(ready and not busy)
         self.cancel_button.setVisible(busy)
         self.progress.setVisible(busy)
         self.stage_text.setVisible(busy)

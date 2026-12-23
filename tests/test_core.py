@@ -540,6 +540,18 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertGreater(self.pixel(target, 0.05)[0], 220)
         self.assertGreater(self.pixel(target, 0.10)[2], 220)
 
+    def test_stretched_export_and_sample(self):
+        source = self.playlist(self.recording(), 'stretched')
+        settings = ExportSettings(aspect=4 / 3, height=90)
+        original, encoded, sample = quality_sample(
+            Runner(), source, 0.5, settings, self.root / 'stretch'
+        )
+        for path, expected in [(original, (240, 180)), (encoded, (120, 90)), (sample, (120, 90))]:
+            video = ffprobe(
+                ['-show_entries', 'stream=width,height', '-select_streams', 'v:0', str(path)]
+            )['streams'][0]
+            self.assertEqual((video['width'], video['height']), expected)
+
     def test_layout_pixels(self):
         record = self.recording()
         for mode, above in [('stack', False), ('stack', True), ('overlay', False), ('combined', False)]:
@@ -583,7 +595,7 @@ class MediaIntegrationTests(unittest.TestCase):
         parts[1].change_curve(0, 'both')
         parts[1].change_curve(1, 'out')
         parts[0].layout = Layout('overlay')
-        settings = ExportSettings(sections=parts, portrait=True, layout=Layout('combined'))
+        settings = ExportSettings(sections=parts, portrait=True, layout=Layout('combined'), aspect=4 / 3)
         out = self.root / 'vertical.mp4'
         export_video(Runner(), source, [s.bounds for s in parts], out, settings)
         original, encoded, sample = quality_sample(

@@ -78,6 +78,20 @@ def exercise(window):
     yield lambda: window.current_window and not window.loading_source
     assert window.playlist.has_audio and window.player.hasAudio()
     assert window.retried_open
+    assert not window.stretch.isChecked()
+    window.aspect.setCurrentText('4:3')
+    window.aspect.activated.emit(window.aspect.currentIndex())
+    assert window.stretch.isChecked() and window.export_settings().aspect == 4 / 3
+    assert window.video.canvas.source().width() == 240
+    assert json.loads(window.config_path.read_text())['game_aspects']['123']['ratio'] == '4:3'
+    window.recording.appid = '456'
+    window.load_aspect()
+    assert not window.stretch.isChecked()
+    window.recording.appid = '123'
+    window.load_aspect()
+    assert window.stretch.isChecked() and window.video.canvas.aspect == 4 / 3
+    window.stretch.click()
+    assert not window.export_settings().aspect
     marker_dir = window.recording.manifest.parent.parent.parent / 'timelines'
     marker_dir.mkdir(exist_ok=True)
     file = marker_dir / 'timeline_123_1.json'

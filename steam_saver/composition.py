@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .edit import Layout, portrait_box
+from .edit import Layout, output_width, portrait_box
 from .widgets import icon
 
 MODES = {'single': 'Single crop', 'overlay': 'Overlay', 'stack': 'Stacked', 'combined': 'Both'}
@@ -30,12 +30,21 @@ def project(rect, box):
     )
 
 
-def draw_layout(painter, dest, image, frame, layout):
-    main = portrait_box(image.width(), image.height(), frame, layout.main_aspect)
-    painter.drawImage(project(dest, layout.main_rect()), image, QRectF(*main))
+def draw_layout(painter, dest, image, frame, layout, aspect=0):
+    # Map stretched display coordinates back to the original pixel buffer,
+    # avoiding a full-frame rescale for every playback frame.
+    height = image.height()
+    width = output_width(height, aspect) if aspect else image.width()
+
+    def sample(region):
+        x, y, w, h = region
+        return QRectF(x * image.width() / width, y, w * image.width() / width, h)
+
+    main = portrait_box(width, height, frame, layout.main_aspect)
+    painter.drawImage(project(dest, layout.main_rect()), image, sample(main))
     for layer in layout.layers:
-        region, extra = layer.detail(image.width(), image.height())
-        painter.drawImage(project(dest, extra), image, QRectF(*region))
+        region, extra = layer.detail(width, height)
+        painter.drawImage(project(dest, extra), image, sample(region))
 
 
 def clamp(value, low, high):
