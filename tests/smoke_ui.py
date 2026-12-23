@@ -109,18 +109,32 @@ def exercise(window):
     assert window.pages.currentWidget() is window.video
     check_overlay()
     rail = window.video.rail
-    assert rail.isVisible() and window.video.hide_timer.interval() == 2000
+
+    def check_rail():
+        assert rail.isVisible() and window.video.hide_timer.interval() == 2000
+        # A visible child behind the video cannot receive real mouse events.
+        center = rail.mapTo(window.video, rail.rect().center())
+        assert window.video.childAt(center) is rail
+
+    check_rail()
     QTest.mouseClick(rail, Qt.LeftButton, pos=QPoint(12 + round(rail.track_width() / 5), 16))
     yield lambda: abs(window.source_position() - 26) < 0.3
     assert not window.player.isPlaying()
     yield lambda: not rail.isVisible()
-    QTest.mouseMove(window.video.native, QPoint(68, 64))
+    QTest.mouseMove(window.video.canvas, QPoint(68, 64))
     yield lambda: rail.isVisible()
+    check_rail()
     QTest.keyClick(window, Qt.Key_Escape)
     yield lambda: not window.isFullScreen()
     assert window.video_layout.indexOf(window.video) >= 0
+    QTest.keyClick(window, Qt.Key_F)
+    yield lambda: window.isFullScreen()
+    check_rail()
     QTest.keyClick(window, Qt.Key_F11)
-    assert window.isFullScreen()
+    yield lambda: not window.isFullScreen()
+    QTest.keyClick(window, Qt.Key_F11)
+    yield lambda: window.isFullScreen()
+    check_rail()
     window.video.fullscreen_button.click()
     assert not window.isFullScreen()
     QTest.mouseMove(window.timeline, QPoint(50, 45))

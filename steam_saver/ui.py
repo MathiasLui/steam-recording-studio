@@ -545,7 +545,7 @@ class MainWindow(QMainWindow):
             tool('add', 'Zoom into timeline', lambda: self.timeline.set_zoom(self.timeline.zoom * 2))
         )
         self.fit_sections = button('Fit kept', self.timeline.fit_kept)
-        self.fit_sections.setToolTip('Zoom to all kept sections  ·  F')
+        self.fit_sections.setToolTip('Zoom to all kept sections  ·  Shift+F')
         row.addWidget(self.fit_sections)
         row.addWidget(tool('fit', 'Fit recording', lambda: self.timeline.set_zoom(1)))
         content.addLayout(row)

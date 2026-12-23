@@ -384,7 +384,9 @@ class Viewer(QWidget):
         self.stack.addWidget(self.canvas)
         self.canvas.zoomChanged.connect(self.sync)
         self.videoSink().videoFrameChanged.connect(self.frame)
-        self.fullscreen_button = tool('fullscreen', 'Fullscreen  ·  F11', self.fullscreenRequested.emit)
+        self.fullscreen_button = tool(
+            'fullscreen', 'Fullscreen  ·  F or F11', self.fullscreenRequested.emit
+        )
         self.fullscreen_button.setParent(self)
         self.fullscreen_button.setFocusPolicy(Qt.NoFocus)
         self.fullscreen_button.setStyleSheet(
@@ -429,9 +431,10 @@ class Viewer(QWidget):
         self.rail.dragging = False
         self.rail.hover = None
         self.hide_timer.setInterval(2000 if active else 1000)
-        self.navigation.setVisible(active)
+        if not active:
+            self.navigation.hide()
         self.fullscreen_button.setIcon(icon('exit-fullscreen' if active else 'fullscreen'))
-        title = 'Exit fullscreen  ·  Esc' if active else 'Fullscreen  ·  F11'
+        title = 'Exit fullscreen  ·  Esc' if active else 'Fullscreen  ·  F or F11'
         self.fullscreen_button.setToolTip(title)
         self.fullscreen_button.setAccessibleName(title)
         self.show_overlay()
@@ -446,13 +449,10 @@ class Viewer(QWidget):
         self.navigation.setGeometry(12, button.y() - 4, max(1, button.x() - 20), button.height() + 8)
 
     def show_overlay(self):
-        if self.fullscreen and self.navigation.isHidden():
-            self.navigation.show()
-            self.navigation.raise_()
-        if self.fullscreen_button.isHidden():
+        if self.fullscreen_button.isHidden() or (self.fullscreen and self.navigation.isHidden()):
             self.fullscreen_button.show()
+            self.navigation.setVisible(self.fullscreen)
             self.sync()
-            self.fullscreen_button.raise_()
         self.hide_timer.start()
 
     def hide_overlay(self):
@@ -501,6 +501,7 @@ class Viewer(QWidget):
         # Native video windows can obscure sibling controls on some platforms.
         if (
             self.holding
+            or self.fullscreen
             or self.canvas.zoom > 1
             or self.canvas.table
             or self.canvas.crop
@@ -508,6 +509,12 @@ class Viewer(QWidget):
         ):
             self.stack.setCurrentWidget(self.canvas)
             self.frame(self.videoSink().videoFrame())
+            # QStackedLayout raises the new video surface over sibling controls.
+            # Raise both again AFTER every switch, including the first mouse move.
+            if not self.navigation.isHidden():
+                self.navigation.raise_()
+            if not self.fullscreen_button.isHidden():
+                self.fullscreen_button.raise_()
         else:
             self.stack.setCurrentWidget(self.native)
 
@@ -554,7 +561,8 @@ class QualityDialog(QDialog):
         self.fullscreen = QPushButton(self)
         self.fullscreen.hide()
         self.fullscreen.clicked.connect(self.toggle_fullscreen)
-        QShortcut(QKeySequence('F11'), self, activated=self.toggle_fullscreen)
+        for key in ('F', 'F11'):
+            QShortcut(QKeySequence(key), self, activated=self.toggle_fullscreen)
         self.fullscreen.setText('Windowed   F11')
 
     def toggle_fullscreen(self):

@@ -106,7 +106,7 @@ Webhook URLs grant posting access. Keep them out of screenshots and issue report
 
 ## Picture and preview
 
-Move the pointer over the video and click the bottom-right fullscreen button, or press **F11**. Move the mouse to reveal the fullscreen scrubber. Click or drag to seek across the recording, or hold Shift while dragging for finer control. The controls hide after two seconds of inactivity. Press **Esc** to return to the editor.
+Move the pointer over the video and click the bottom-right fullscreen button, or press **F** or **F11**. Move the mouse to reveal the fullscreen scrubber. Click or drag to seek across the recording, or hold Shift while dragging for finer control. The controls hide after two seconds of inactivity. Press **Esc** to return to the editor.
 
 Open **Color** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
 
@@ -128,7 +128,7 @@ Open **Layout** to see the source and portrait output side by side. The cyan out
 4. Shift-click to select a range of keys or Ctrl-click to toggle individual keys. Right-click a diamond to change motion only between selected neighbors or remove selected keys. Drag a selected key to move the group. X or Delete removes selected keys. The minus button removes the key at the playhead.
 5. Click **Done framing** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
 
-**Compare export quality** opens fullscreen and encodes a temporary sample near the playhead. Drag the divider to compare frames, or play the encoded sample. Press **F11** to switch between fullscreen and windowed mode. **Esc** cancels preparation or closes the comparison. Zoom and pan affect only the view.
+**Compare export quality** opens fullscreen and encodes a temporary sample near the playhead. Drag the divider to compare frames, or play the encoded sample. Press **F** or **F11** to switch between fullscreen and windowed mode. **Esc** cancels preparation or closes the comparison. Zoom and pan affect only the view.
 
 ## Shortcuts
 
@@ -137,7 +137,7 @@ Press **F1** to search the full list by action or key.
 | Action | Keys or gesture |
 | --- | --- |
 | Play or pause | Space or K |
-| Toggle fullscreen / return to editor | F11 / Esc |
+| Toggle fullscreen / return to editor | F or F11 / Esc |
 | Step one frame backward or forward | Q / E |
 | Jump five seconds | Left / Right |
 | Previous or next highlight | Shift+Left / Shift+Right |
@@ -149,7 +149,7 @@ Press **F1** to search the full list by action or key.
 | Extend or merge | Shift+A |
 | Play selection or edit | P / Shift+P |
 | Undo or redo | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
-| Fit all kept sections | F |
+| Fit all kept sections | Shift+F |
 | Zoom or pan the timeline | Wheel / Shift+wheel |
 | Zoom, pan, fit the picture | Wheel, drag, double-click |
 | Compare quality or export | Ctrl+P / Ctrl+E |

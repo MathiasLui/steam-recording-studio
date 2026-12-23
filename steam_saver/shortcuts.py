@@ -21,7 +21,7 @@ def register(window):
     groups = {
         'Playback': [
             ('Play or pause', ('Space', 'K'), w.toggle_play),
-            ('Toggle fullscreen video', ('F11',), w.toggle_fullscreen),
+            ('Toggle fullscreen video', ('F', 'F11'), w.toggle_fullscreen),
             ('Leave fullscreen video', ('Esc',), w.leave_fullscreen),
             ('Previous frame', ('Q', ','), lambda: w.step(-1)),
             ('Next frame', ('E', '.'), lambda: w.step(1)),
@@ -38,7 +38,7 @@ def register(window):
             ('Set selection start', ('I',), lambda: w.set_boundary('start')),
             ('Set selection end', ('O',), lambda: w.set_boundary('end')),
             ('Keep only selection', ('Ctrl+K',), w.trim_selection),
-            ('Fit kept sections', ('F',), w.timeline.fit_kept),
+            ('Fit kept sections', ('Shift+F',), w.timeline.fit_kept),
             ('Split at playhead', ('C',), w.split_section),
             ('Rename selected section', ('F2',), w.rename_section),
             ('Extend or merge sections', ('Shift+A',), lambda: w.add_selection(extend=True)),
@@ -73,7 +73,7 @@ def register(window):
         ],
         'Export': [
             ('Compare export quality', ('Ctrl+P',), w.preview_quality),
-            ('Toggle fullscreen in comparison', ('F11',), None),
+            ('Toggle fullscreen in comparison', ('F', 'F11'), None),
             ('Close or cancel comparison', ('Esc',), None),
             ('Export MP4', ('Ctrl+E',), w.export),
             ('Show shortcuts', ('F1',), w.help),
