@@ -1,6 +1,8 @@
 """Offscreen interaction tests, using no audio device or recording library."""
 
 import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -280,8 +282,83 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(canvas.grab().toImage().pixelColor(325, 50), QColor(Qt.red))
         canvas.close()
 
+    def test_play_export_reports_errors_and_allows_retry(self):
+        from steam_saver.share import ShareDialog
+
+        def run(work, done, fail):
+            done(work(None))
+
+        self.timeline.start_job = run
+        with tempfile.TemporaryDirectory() as work, patch('steam_saver.share.open_video') as play:
+            path = Path(work) / 'Demo clip.mp4'
+            path.touch()
+            dialog = ShareDialog(self.timeline, path)
+            play.side_effect = [False, True, False]
+            dialog.play_button.click()
+            play.assert_called_once_with(path)
+            self.assertIn('Open folder', dialog.status.text())
+            self.assertTrue(dialog.play_button.isEnabled())
+            dialog.play_button.click()
+            self.assertIn('default video player', dialog.status.text())
+            path.unlink()
+            dialog.play_button.click()
+            self.assertIn('moved or deleted', dialog.status.text())
+            dialog.close()
+
 
 class DesktopTests(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'Linux only')
+    def test_bundled_video_uses_system_libraries_and_fallback(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'Demo (1) # &.mp4'
+            path.touch()
+            with (
+                patch.object(desktop.sys, 'platform', 'linux'),
+                patch.object(desktop.sys, 'frozen', True, create=True),
+                patch.object(desktop.sys, '_MEIPASS', '/bundle', create=True),
+                patch.dict(
+                    os.environ,
+                    LD_LIBRARY_PATH='/bundle',
+                    LD_LIBRARY_PATH_ORIG='/host',
+                    QT_PLUGIN_PATH='/bundle/qt:/system/qt',
+                    QML2_IMPORT_PATH='/bundle/qml',
+                ),
+                patch.object(desktop.subprocess, 'Popen') as launch,
+            ):
+                launch.return_value.wait.side_effect = [1, 0]
+                self.assertTrue(desktop.open_video(path))
+                self.assertEqual(
+                    [c.args[0] for c in launch.call_args_list],
+                    [['gio', 'open', str(path)], ['xdg-open', str(path)]],
+                )
+                for call in launch.call_args_list:
+                    env = call.kwargs['env']
+                    self.assertEqual(env['LD_LIBRARY_PATH'], '/host')
+                    self.assertEqual(env['QT_PLUGIN_PATH'], '/system/qt')
+                    self.assertNotIn('QML2_IMPORT_PATH', env)
+                self.assertEqual(os.environ['LD_LIBRARY_PATH'], '/bundle')
+                launch.reset_mock()
+                del os.environ['LD_LIBRARY_PATH_ORIG']
+                launch.return_value.wait.side_effect = subprocess.TimeoutExpired('gio', 1)
+                self.assertTrue(desktop.open_video(path))
+                launch.assert_called_once()
+                self.assertNotIn('LD_LIBRARY_PATH', launch.call_args.kwargs['env'])
+                launch.side_effect = FileNotFoundError()
+                self.assertFalse(desktop.open_video(path))
+
+    def test_video_uses_native_handler_on_windows(self):
+        with (
+            patch.object(desktop.sys, 'platform', 'win32'),
+            patch.object(desktop.QDesktopServices, 'openUrl', return_value=True) as launch,
+            tempfile.TemporaryDirectory() as work,
+        ):
+            path = Path(work) / 'Video with spaces.mp4'
+            self.assertFalse(desktop.open_video(path))
+            launch.assert_not_called()
+            path.touch()
+            self.assertTrue(desktop.open_video(path))
+            self.assertEqual(Path(launch.call_args.args[0].toLocalFile()), path)
+
     @unittest.skipIf(os.name == 'nt', 'Linux only')
     def test_linux_terminal_preserves_path(self):
         path = Path('/recording folder')

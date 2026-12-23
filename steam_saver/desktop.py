@@ -1,4 +1,4 @@
-"""Open an existing directory without passing user paths through a shell."""
+"""Open local files and folders without passing user paths through a shell."""
 
 import os
 import shlex
@@ -11,6 +11,41 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 
 from .runtime import tool_environment
+
+
+def open_video(path: Path):
+    """Ask the desktop to play an export. Run the Linux launch checks off the UI thread."""
+    path = path.absolute()
+    if not path.is_file():
+        return False
+    if not sys.platform.startswith('linux'):
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    # Qt passes the frozen editor's library path to the opener and player.
+    # Use the system libraries and keep Qt-based players out of our plugin tree.
+    env = tool_environment()
+    bundle = getattr(sys, '_MEIPASS', None)
+    if bundle:
+        for key in ('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QML2_IMPORT_PATH'):
+            if key in env:
+                paths = [
+                    p for p in env[key].split(os.pathsep) if p and not Path(p).is_relative_to(bundle)
+                ]
+                if paths:
+                    env[key] = os.pathsep.join(paths)
+                else:
+                    env.pop(key)
+    for opener in (['gio', 'open'], ['xdg-open']):
+        try:
+            process = subprocess.Popen([*opener, str(path)], env=env, start_new_session=True)
+            if process.wait(timeout=1) == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            # xdg-open can stay attached until the player closes. Never launch twice.
+            return True
+        except OSError:
+            continue
+    return False
 
 
 def launch(commands, path):

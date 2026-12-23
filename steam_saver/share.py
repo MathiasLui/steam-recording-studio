@@ -1,5 +1,7 @@
+import sys
+
 from PySide6.QtCore import QMimeData, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QDrag, QPainter
+from PySide6.QtGui import QDrag, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -15,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .desktop import open_folder
+from .desktop import open_folder, open_video
 from .destinations import Destinations
 from .webhook import endpoint_for, request
 
@@ -75,12 +77,12 @@ class ShareDialog(QDialog):
         layout.addWidget(QLabel(f'MP4   /   {self.size}      Drag the file into a chat or copy it.'))
         layout.addWidget(self.file)
         row = QHBoxLayout()
-        for title, fn in [
-            ('Copy file', self.copy),
-            ('Play video', lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))),
-            ('Open folder', lambda: open_folder(path.parent)),
+        self.play_button = QPushButton('Play video')
+        for button, fn in [
+            (QPushButton('Copy file'), self.copy),
+            (self.play_button, self.play_video),
+            (QPushButton('Open folder'), lambda: open_folder(path.parent)),
         ]:
-            button = QPushButton(title)
             button.clicked.connect(fn)
             row.addWidget(button)
         layout.addLayout(row)
@@ -207,14 +209,14 @@ class ShareDialog(QDialog):
                 self.review.setEnabled(True)
                 w.saved_ids[service] = uid
 
-            self.access(lambda: self.store.get(uid), loaded)
+            self.run_action(lambda: self.store.get(uid), loaded)
         else:
             w.saved_ids.pop(service, None)
         self.fit()
 
-    def access(self, work, done):
+    def run_action(self, work, done, message='Accessing keyring…'):
         self.pending(True)
-        self.status.setText('Accessing keyring…')
+        self.status.setText(message)
 
         def complete(value):
             self.pending(False)
@@ -252,7 +254,7 @@ class ShareDialog(QDialog):
                     self.parent().webhooks.pop(service, None)
                 self.refresh()
 
-            self.access(
+            self.run_action(
                 lambda: self.store.rename(uid, name) if uid else self.store.add(service, name, url), done
             )
 
@@ -269,7 +271,7 @@ class ShareDialog(QDialog):
             )
             == QMessageBox.Yes
         ):
-            self.access(lambda: self.store.remove(uid), lambda _: self.refresh())
+            self.run_action(lambda: self.store.remove(uid), lambda _: self.refresh())
 
     def update_host(self):
         try:
@@ -282,9 +284,28 @@ class ShareDialog(QDialog):
         QApplication.clipboard().setMimeData(self.file.mime())
         self.status.setText('File copied. Paste into a chat that accepts files.')
 
+    def play_video(self):
+        path = self.file.path
+
+        def finish(opened):
+            if opened:
+                self.status.setText('Sent to the default video player.')
+            elif not path.is_file():
+                self.status.setText('The exported file was moved or deleted.')
+            else:
+                self.status.setText(
+                    'Could not open the video. Use Open folder and choose a player for MP4 files.'
+                )
+            self.fit()
+
+        if sys.platform.startswith('linux'):
+            self.run_action(lambda: open_video(path), finish, 'Opening video…')
+        else:
+            finish(open_video(path))
+
     def pending(self, value):
         self.busy = value
-        for widget in self.toggle, self.options, self.close_button:
+        for widget in self.toggle, self.options, self.close_button, self.play_button:
             widget.setEnabled(not value)
 
     def reject(self):
