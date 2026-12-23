@@ -63,7 +63,7 @@ from . import __version__
 from .audio import analyze
 from .crop import CropPanel
 from .desktop import open_folder, open_terminal
-from .discovery import discover
+from .discovery import discover, parse_recording, read_markers
 from .edit import CHANNELS, DEFAULTS, Edit, Layout, Section, timecode
 from .media import (
     ExportSettings,
@@ -283,6 +283,10 @@ class MainWindow(QMainWindow):
         self.watchdog = QTimer(self, interval=500)
         self.watchdog.timeout.connect(self.check_playback)
         self.watchdog.start()
+        self.marker_job = False
+        self.marker_timer = QTimer(self, interval=4000)
+        self.marker_timer.timeout.connect(self.refresh_markers)
+        self.marker_timer.start()
         self.switching = False
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(3)
@@ -942,7 +946,58 @@ class MainWindow(QMainWindow):
         self.player.setSource(QUrl())
         self.video.clear_frame()
 
-    def open_item(self, item, previous=None):
+    def refresh_markers(self):
+        record = self.recording
+        if not record or not self.edit or self.marker_job:
+            return
+        self.marker_job = True
+
+        def done(markers):
+            self.marker_job = False
+            if self.recording is not record or markers is None or markers == record.markers:
+                return
+            record.markers = markers
+            self.timeline.markers = markers
+            self.timeline.update()
+            self.overview.update()
+            self.video.rail.update()
+            self.set_busy_controls()
+
+        self.start_job(lambda _: read_markers(record), done, lambda _: done(None))
+
+    def retry_open(self):
+        # A retry against the old fragment list cannot recover from Steam
+        # rotating a recording. Reparse once, with a new playback cache.
+        if self.retried_open or self.history or self.runner or not self.recording:
+            return
+        self.retried_open = True
+        old, generation = self.recording, self.generation
+        request = self.playback_request
+
+        def reopen(record):
+            if (
+                self.generation != generation
+                or self.playback_request != request
+                or self.history
+                or self.runner
+                or self.recording is not old
+            ):
+                return
+            item = self.library.currentItem()
+            if item is None or item.data(Qt.UserRole) is not old:
+                return
+            self.recordings = [record if r is old else r for r in self.recordings]
+            item.setData(Qt.UserRole, record)
+            self.open_item(item, retry=True)
+
+        def reread(_):
+            time.sleep(0.6)
+            return parse_recording(old.manifest, {old.appid: old.game})
+
+        self.statusBar().showMessage('Checking for updated recording files…', 3000)
+        self.start_job(reread, reopen, lambda _: None)
+
+    def open_item(self, item, previous=None, *, retry=False):
         if item is None:
             return
         recording = item.data(Qt.ItemDataRole.UserRole)
@@ -965,6 +1020,7 @@ class MainWindow(QMainWindow):
         self.playback_request += 1
         self.switching = False
         self.recording = recording
+        self.retried_open = retry
         self.temp_speed = None
         self.apply_speed.hide()
         self.history, self.future, self.edit = [], [], None
@@ -1071,6 +1127,7 @@ class MainWindow(QMainWindow):
                 )
                 self.notice.setToolTip(message)
                 self.notice.show()
+                self.retry_open()
 
         def inspect(_):
             fps = inspect_recording(recording)
@@ -1223,6 +1280,8 @@ class MainWindow(QMainWindow):
         self.failed_position = position
         self.player.pause()
         self.statusBar().showMessage('Playback stopped. Press Play to retry. ' + message)
+        if self.analysis_pending:
+            self.retry_open()
 
     def playback_state(self, state):
         if state == QMediaPlayer.PlaybackState.PlayingState:
@@ -1268,8 +1327,11 @@ class MainWindow(QMainWindow):
             self.switching = False
             if not self.load_playing:
                 self.player.pause()
-                if abs(self.source_position() - self.pending_position) > 0.001:
-                    self.seek_player(self.pending_position)
+            # Some Qt backends reset to the first buffered frame when play()
+            # follows LoadedMedia. Correct a lost seek once the renderer exists.
+            tolerance = max(0.08, 1.5 / self.fps) if self.load_playing else 0.001
+            if abs(self.source_position() - self.pending_position) > tolerance:
+                self.seek_player(self.pending_position)
             self.position_changed(self.player.position())
 
     def source_position(self):
@@ -2628,6 +2690,7 @@ class MainWindow(QMainWindow):
         self.save_timer.stop()
         self.save_edit()
         self.save_settings()
+        self.marker_timer.stop()
         self.watchdog.stop()
         self.generation += 1
         self.reset_player()

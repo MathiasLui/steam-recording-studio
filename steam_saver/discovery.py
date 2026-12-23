@@ -331,23 +331,23 @@ def read_markers(record):
         for path in directory.glob(f'timeline_{record.appid}_*.json'):
             try:
                 data = json.loads(path.read_text(encoding='utf-8-sig'))
-                origin = float(data['daterecorded'])-record.date.timestamp()-record.source_offset
-                entries = data.get('entries',[])
-                if not isinstance(entries,list):
-                    raise ValueError('Timeline still being written')
-            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                origin = float(data['daterecorded']) - record.date.timestamp() - record.source_offset
+                entries = data.get('entries', [])
+                if not isinstance(entries, list):
+                    raise TypeError('Timeline still being written')
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 incomplete = True
                 continue
             for event in entries:
                 try:
-                    t = origin + float(event['time'])/1000
-                except (KeyError, TypeError,ValueError):
+                    t = origin + float(event['time']) / 1000
+                except (KeyError, TypeError, ValueError):
                     continue
                 if 0 <= t <= record.duration:
                     shot = 'screenshot' in f'{event.get("type")} {event.get("icon")}'.lower()
                     kind = 'Screenshot' if shot else 'Marker'
                     label = event.get('title') or event.get('description') or kind
-                    markers.add((t,kind,str(label)))
+                    markers.add((t, kind, str(label)))
         break
     if incomplete:
         markers.update(record.markers)

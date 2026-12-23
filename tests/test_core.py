@@ -345,6 +345,27 @@ class MediaIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(self.recording().markers, [(1, 'Screenshot', 'Still'), (2, 'Marker', 'Win')])
 
+    def test_markers_during_a_live_timeline_write(self):
+        from steam_saver.discovery import read_markers
+
+        r = self.recording()
+        folder = self.folder.parent.parent / 'timelines'
+        folder.mkdir(exist_ok=True)
+        path = folder / 'timeline_123_live.json'
+        self.addCleanup(path.unlink, missing_ok=True)
+        data = {
+            'daterecorded': r.date.timestamp(),
+            'entries': [None, {'time': 'bad'}, {'time': 2500}, {'time': 2500}],
+        }
+        path.write_text(json.dumps(data))
+        r.markers = read_markers(r)
+        self.assertIn((0.5, 'Marker', 'Marker'), r.markers)
+        path.write_text('{')
+        self.assertEqual(read_markers(r), r.markers)
+        data['entries'].append({'time': 3500, 'type': 'screenshot'})
+        path.write_text(json.dumps(data))
+        self.assertIn((1.5, 'Screenshot', 'Screenshot'), read_markers(r))
+
     def test_precise_multicut_export_has_expected_frames_and_audio(self):
         r = self.recording()
         p = self.playlist(r, 'export-playlist')

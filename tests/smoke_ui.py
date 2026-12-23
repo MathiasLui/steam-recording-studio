@@ -76,6 +76,25 @@ def exercise(window):
     timeline = window.timeline
     yield lambda: window.current_window and not window.loading_source
     assert window.playlist.has_audio and window.player.hasAudio()
+    assert window.retried_open
+    marker_dir = window.recording.manifest.parent.parent.parent / 'timelines'
+    marker_dir.mkdir(exist_ok=True)
+    file = marker_dir / 'timeline_123_1.json'
+    file.write_text(
+        json.dumps(
+            {
+                'daterecorded': window.recording.date.timestamp(),
+                'entries': [{'type': 'usermarker', 'time': 1500}],
+            }
+        )
+    )
+    window.refresh_markers()
+    yield lambda: not window.marker_job
+    assert timeline.markers == [(1.5, 'Marker', 'Marker')] and window.next_marker.isEnabled()
+    file.unlink()
+    window.refresh_markers()
+    yield lambda: not window.marker_job
+    assert timeline.markers == []
     # Exercise renderer teardown during consecutive seeks, including the first
     # paused frame. The outer process timeout also catches a blocked GUI thread.
     for i in range(24):
@@ -600,7 +619,7 @@ def main():
 
     def transient_lock(*args):
         attempts.append(args[1])
-        if len(attempts) == 1:
+        if len(attempts) <= 2:
             raise PermissionError('Fragment temporarily locked')
         return prepare_playback_window(*args)
 
@@ -635,7 +654,7 @@ def main():
                     ready = next(actions)
                 return
             except StopIteration:
-                assert attempts[:2] == [0, 0]
+                assert attempts[:3] == [0, 0, 0]
                 print('PASS: playback, history, shortcuts, settings, section colors, dragging, preview')
                 code = 0
             except Exception:  # noqa: BLE001 - fail the process on any Qt callback error
