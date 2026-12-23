@@ -10,7 +10,7 @@ Choose the installer for your platform from **Releases**. Both installers includ
 
 ### Windows x64
 
-Run `Steam-Recording-Studio-v0.5.2-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
+Run `Steam-Recording-Studio-v0.6.0-windows-x64.exe`. Launch it again from the Start menu. The installer is unsigned.
 
 The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingStudio`. To remove them, use **Settings → Apps → Installed apps → Steam Recording Studio → Uninstall**.
 
@@ -19,7 +19,7 @@ The application and its runtime live in `%LOCALAPPDATA%\Programs\SteamRecordingS
 On a recent glibc-based desktop Linux distribution, open a terminal in the download directory and run the installer once.
 
 ```sh
-bash Steam-Recording-Studio-v0.5.2-linux-x86_64.run
+bash Steam-Recording-Studio-v0.6.0-linux-x86_64.run
 ```
 
 Open **Steam Recording Studio** from your applications menu. The program, desktop entry and icon live under `$XDG_DATA_HOME`, normally `~/.local/share`. To uninstall, run the same file with `--uninstall`.
@@ -39,6 +39,8 @@ For an offline installation, provide compatible `ffmpeg` and `ffprobe` commands 
 
 ## Make a clip
 
+On first launch, **Quick tour** highlights six parts of the editor. Use **Back** and **Next** or the arrow keys to navigate. Choose **Skip tour** or press Esc to leave at any point. Click **Quick tour** at the top to replay it.
+
 1. Choose a recording. If the library is empty, click **+** above the search box and select a recording directory. The app looks for Steam DASH manifests and their matching audio and video fragments.
 2. Scrub on the blue track. Press **I** at the start of a moment and **O** at the end, or Shift+drag a range. The cyan bar shows your selection.
 3. Choose **Keep only** for your first clip. Select another moment and choose **Add section**. **Remove section** cuts out the selected time. The green track shows kept footage in source order. The **Kept** list sets the export order.
@@ -55,7 +57,7 @@ The recording starts fully kept. Press **C** inside a green section to split it 
 - **Add section** fills only uncovered time. If you already kept 10–20 seconds and select 15–30, the new section covers 20–30. Touching sections stay separate and cannot overlap.
 - Hold **Shift** to change the button to **Extend section**. In the example above this gives one section from 10–30. Extending across a gap merges the sections on both sides. You can also right-click a section to merge it with a neighbor. If settings differ, choose which to keep.
 - Drag items in **Kept** to rearrange playback and export. New sections start in chronological order until you reorder the list. Further additions go at the end.
-- Select a kept section and use the speed and audio menus below the list. **Keep pitch**, **Shift pitch** and **Mute** apply to that section. At 0.5×, ten seconds take twenty seconds in the export. Regular playback follows each section's speed and audio settings. The speed under the player is a temporary override until the next section. Click the checkmark beside the speed to apply it to the section under the playhead. **Play edit** starts with the saved speeds. Pitch changes in live playback depend on Qt support.
+- Select a kept section and use the speed and audio menus below the list. Scroll over either speed control to adjust it. **Keep pitch**, **Shift pitch** and **Mute** apply to that section. At 0.5×, ten seconds take twenty seconds in the export. Regular playback follows each section's speed and audio settings. The speed under the player is a temporary override until the next section. Click the checkmark beside the speed to apply it to the section under the playhead. **Play edit** starts with the saved speeds. Pitch changes in live playback depend on Qt support.
 - **Undo** and **Redo** cover range edits, names, order, framing, section speed and silence cuts.
 
 ### Review silence
@@ -110,6 +112,8 @@ Move the pointer over the video and click the bottom-right fullscreen button, or
 
 Open **Color** and select **Entire recording** or a numbered section. Brightness, contrast and gamma apply to playback and export. A section inherits every global setting you haven't changed locally. Cyan values identify overrides. **Use global settings** clears them for that section.
 
+Use **Stretch** above the player to change the shape of the whole picture. For example, choose **16:9** to stretch a 4:3 recording across a widescreen display, or **4:3** to reverse that stretch. Turn it off to return to the source ratio. The editor remembers the switch and ratio per game. Preview and export apply the stretch before any vertical crop.
+
 Open **Crop** and enable **Vertical 9:16** for a single portrait canvas across the export. In **Frame crop**, drag the box to position it. Hold Shift to lock movement to one axis. Drag a corner or edge to resize it, or use the crop zoom slider. **Center** repositions the frame. **Full size** fits the largest crop for the current layout. Choose **Entire recording** to set the default or choose a section to override it.
 
 Open **Layout** to see the source and portrait output side by side. The cyan outline follows the main crop and its keyframes.
@@ -120,6 +124,12 @@ Open **Layout** to see the source and portrait output side by side. The cyan out
 - **Both** combines a stacked panel with a floating overlay. Choose **Stacked panel** or **Floating overlay** to edit each region independently. The main shot still follows your crop keyframes.
 
 **Apply layout** saves the arrangement as one undoable change. All views play the same frame. Each detail stays in a fixed source position within the section. Use **Frame crop** to reframe the main shot, or **Use global layout** to remove a section's layout override.
+
+### Reuse a crop
+
+With **Vertical 9:16** on, click **Save…**, choose this game or **All games**, and name the preset. It stores the frame at the playhead and the layout as proportions of the image, so they work across resolutions. Animation stays with the original edit.
+
+Choose the recording or section to change, then pick a name from **Crop presets**. The editor asks before replacing a section’s animation. Undo restores the previous framing. Deleting a preset leaves existing edits intact.
 
 ### Animate a crop
 
@@ -155,7 +165,7 @@ Press **F1** to search the full list by action or key.
 | Zoom, pan, fit the picture | Wheel, drag, double-click |
 | Compare quality or export | Ctrl+P / Ctrl+E |
 
-Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol to jump and pause. The arrows skip screenshots unless **Screenshots** is checked. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
+Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol in the timeline or fullscreen scrub bar to jump and pause. The purple camera button switches between **Screenshots off** and **Screenshots on** for the skip arrows and keyboard shortcuts. Both kinds of events stay visible. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
 
 Middle-click a section in the list or choose **Zoom to section** from its context menu to fit that section with a little room on either side.
 
@@ -203,6 +213,4 @@ When reporting an issue, include the operating system, Python, PySide6 and FFmpe
 
 From a clean Git checkout on x86-64 Linux with Podman installed, run `bash packaging/release.sh`. Both installers, a source ZIP and SHA-256 checksums go into `dist/`.
 
-See [Releasing Steam Recording Studio](RELEASING.md) for prerequisites, native builds, the first GitLab push, manual builds, tagged releases and troubleshooting. A GitLab manual pipeline builds artifacts. Pushing a tag matching `__version__` such as `v0.4.3` also publishes the release. The separate GitHub Actions workflow remains available.
-
-See [third-party notices](packaging/notices/Third-party.txt) for bundled libraries. Qt Multimedia ships shared FFmpeg libraries. The optional command-line tools are separate GPLv3 downloads. Review [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html) and the included notices before redistributing binaries.
+On GitHub, push the commit and a matching version tag to publish a release. **Actions → Build installers → Run workflow** builds test artifacts without publishing. See [Releasing Steam Recording Studio](RELEASING.md) for the commands, single-platform builds and GitLab setup.

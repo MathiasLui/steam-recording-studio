@@ -46,6 +46,21 @@ bash packaging/release.sh native
 
 For just one installer, use `bash packaging/release.sh linux` or `bash packaging/release.sh windows` in that environment. After building both from the same commit, `bash packaging/release.sh bundle` creates the source ZIP and checksums.
 
+## GitHub
+
+With GitHub configured as `origin`, run these commands from a clean, committed `main` branch. Check that the version is new before creating the tag.
+
+```bash
+git push origin main
+tag=$(python3 -c 'from steam_saver import __version__; print("v" + __version__)')
+git tag "$tag"
+git push origin "refs/tags/$tag"
+```
+
+The [Build installers workflow](.github/workflows/release.yml) starts on the tag push. It checks the version, builds both installers on Linux, tests the Windows package on a Windows runner and publishes the installers and checksums to GitHub Releases. You can skip the local build.
+
+For a test build, choose **Actions → Build installers → Run workflow** and select a branch. Download the **installers** artifact from the completed run. The release job is skipped for manual runs.
+
 ## GitLab
 
 ### First push
@@ -87,5 +102,3 @@ Only pushes of tags like `v0.4.3` trigger publication. A numeric tag that disagr
 - **Artifact upload rejected** — allow at least 100 MB per installer archive in GitLab and any reverse proxy. Check the package registry's individual file limit too.
 - **Hash mismatch** — remove only the failed download named in the error from `build/downloads/` and retry. If it persists, verify the upstream file before changing a pinned digest.
 - **Publish failed** — check package permissions, protected tags, existing releases and any partially uploaded files. Retry the failed job after correcting access or connectivity. Use a new version if the files have changed.
-
-The separate [GitHub Actions workflow](.github/workflows/release.yml) remains available on GitHub. Its manual action builds test artifacts, and a matching version tag triggers a release after Windows checks.
