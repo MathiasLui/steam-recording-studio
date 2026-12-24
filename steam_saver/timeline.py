@@ -274,9 +274,10 @@ class Timeline(QWidget):
         self.seek.emit(self.scrub_time(self.scrub, event.modifiers(), scale))
 
     def set_zoom(self, zoom, anchor=None):
-        anchor = self.position if anchor is None else anchor
+        follow_playhead = anchor is None
+        anchor = self.position if follow_playhead else anchor
         fraction = max(0, min(1, (anchor - self.offset) / self.span))
-        if anchor == self.position and (fraction < 0.1 or fraction > 0.9):
+        if follow_playhead and (fraction < 0.1 or fraction > 0.9):
             fraction = 0.5
         self.zoom = min(max(200, self.duration / 2), max(1, zoom))
         self.offset = max(0, min(self.duration - self.span, anchor - fraction * self.span))
@@ -689,6 +690,9 @@ class Timeline(QWidget):
         event.accept()
 
     def wheelEvent(self, event):
+        self.scroll_view(event, self.time(event.position().x()))
+
+    def scroll_view(self, event, anchor):
         if self.drag:
             self.tune(event)
             return
@@ -703,10 +707,9 @@ class Timeline(QWidget):
             self.viewChanged.emit()
             self.update()
         else:
-            self.set_zoom(
-                self.zoom * (1.4 if event.angleDelta().y() > 0 else 1 / 1.4),
-                self.time(event.position().x()),
-            )
+            if not self.offset <= anchor <= self.offset + self.span:
+                self.offset = max(0, min(self.duration - self.span, anchor - self.span / 2))
+            self.set_zoom(self.zoom * (1.4 if event.angleDelta().y() > 0 else 1 / 1.4), anchor)
         event.accept()
 
 
@@ -723,7 +726,7 @@ class Overview(QWidget):
         self.drag = None
         self.setAccessibleName('Timeline zoom and pan')
         self.setToolTip(
-            'Drag edges to zoom. Alt keeps the center fixed. Drag the middle to pan. Right-click or double-click to fit'
+            'Scroll to zoom at the pointer or drag the edges. Alt keeps the center fixed. Drag the middle to pan. Right-click or double-click to fit'
         )
 
     def edges(self):
@@ -829,7 +832,9 @@ class Overview(QWidget):
         if self.drag:
             self.timeline.tune(event)
         else:
-            event.ignore()
+            t = self.timeline
+            anchor = (event.position().x() - 18) * t.duration / max(1, self.width() - 36)
+            t.scroll_view(event, max(0, min(t.duration, anchor)))
 
     def mouseReleaseEvent(self, event):
         self.resizing.stop()

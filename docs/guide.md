@@ -123,7 +123,7 @@ Use **Stretch** above the player to change the shape of the whole picture. For e
 
 In **Crop**, click **Crop off** to turn cropping on or choose an **Export shape**. Fixed ratios include 9:16, 4:5, 1:1, 4:3 and 16:9. Choose **Custom…** to enter a ratio such as `3:2`. Choose **Freehand** to drag a new rectangle outside the current frame or hold Alt and drag inside the frame, away from its grips. Drag an edge to change its width or height independently.
 
-One MP4 has one shape. Changing the ratio affects every section, even when a section is selected. Use **Entire recording** to set the default framing, or choose a section to override its position, zoom and layout. In **Frame crop**, drag the box to move it. Shift locks movement to one axis. Drag a grip or use the zoom slider to resize. Hold **Alt** while dragging a grip to keep the center fixed. This also works on detail boxes and overlays. **Center** repositions the frame. **Full size** fits the largest crop for the current layout.
+One MP4 has one shape. Changing the ratio affects every section, even when a section is selected. Use **Entire recording** to set the default framing, or choose a section to override its position, zoom and layout. In **Edit mode**, drag the box to move it. Shift locks movement to one axis. Drag a grip or use the zoom slider to resize. Hold **Alt** while dragging a grip to keep the center fixed. This also works on detail boxes and overlays. **Center** repositions the frame. **Full size** fits the largest crop for the current layout.
 
 ### Show a second detail
 
@@ -134,7 +134,7 @@ Open **Layout** to see the source and output side by side. The cyan outline foll
 - **Stacked** fills a second panel with the detail. Drag the divider to adjust the split, or move the panel above or below the main shot. Each panel crops to fill its space without stretching.
 - **Both** combines a stacked panel with a floating overlay. Choose **Stacked panel** or **Floating overlay** to edit each region independently. The main shot still follows your crop keyframes.
 
-**Apply layout** saves the arrangement as one undoable change. All views play the same frame. Each detail stays in a fixed source position within the section. Use **Frame crop** to reframe the main shot, or **Use global layout** to remove a section's layout override.
+**Apply layout** saves the arrangement as one undoable change. All views play the same frame. Each detail stays in a fixed source position within the section. Use **Edit mode** to reframe the main shot, or **Use global layout** to remove a section's layout override.
 
 ### Reuse a crop
 
@@ -149,7 +149,7 @@ Choose the recording or section to change, then pick a name from **Crop presets*
 3. Click a yellow diamond to revisit a key. **Q** and **E** step onto its exact time. Drag to retime it, holding Shift for finer control. A yellow line joins neighboring keys with identical framing. Keys stay inside their section and move with it.
 4. Shift-click to select a range or Ctrl-click to toggle individual keys. Drag a selected key to move the group. X or Delete removes selected keys. The minus button removes the key at the playhead.
 5. Press **T** to open the easing menu at the pointer or right-click a diamond. Choose **1** Linear, **2** Ease in, **3** Ease out, **4** Ease in/out or **5** Hold then jump. The number keys work while the menu is open.
-6. Click **Done framing** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
+6. Click **Exit edit mode** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
 
 #### Adjust motion between keys
 

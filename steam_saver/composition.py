@@ -397,7 +397,7 @@ class LayoutDialog(QDialog):
         self.label.setText(('Height' if stack else 'Width') + f'  {self.slider.value()}%')
         self.hint.setText(
             {
-                'single': 'The cyan frame follows your crop and keyframes. Use Frame crop in the editor to adjust it.',
+                'single': 'The cyan frame follows your crop and keyframes. Use Edit mode in the editor to adjust it.',
                 'overlay': 'Draw around a detail in the source. Alt+drag a gold grip in either view to resize from the center.',
                 'stack': 'Draw around a detail in the source. Alt+drag a grip to resize from the center. Drag the divider to adjust the split.',
             }[value.mode]

@@ -63,7 +63,7 @@ class CropPanel(QWidget):
         self.enabled.setToolTip('Use one crop ratio for the entire export')
         self.enabled.toggled.connect(self.toggle)
         row.addWidget(self.enabled)
-        self.editing = QPushButton('Frame crop')
+        self.editing = QPushButton('Edit mode')
         self.editing.setCheckable(True)
         self.editing.toggled.connect(self.toggle_edit)
         row.addWidget(self.editing)
@@ -527,7 +527,7 @@ class CropPanel(QWidget):
         target = self.target()
         self.inherit.setVisible(bool(enabled and target and target.layout))
         self.editing.setEnabled(enabled)
-        self.editing.setText('Done framing' if editing else 'Frame crop')
+        self.editing.setText('Exit edit mode' if editing else 'Edit mode')
         self.options.setVisible(bool(editing))
         frame = None
         if enabled:

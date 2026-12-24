@@ -11,7 +11,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['QT_QPA_PLATFORMTHEME'] = 'none'
 os.environ['QT_QPA_PLATFORMTHEME_QT6'] = 'none'
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -627,6 +627,37 @@ class InteractionTests(unittest.TestCase):
         )
         QTest.mouseRelease(t, Qt.LeftButton, Qt.ShiftModifier, QPoint(552, DRAFT + 5))
         self.assertAlmostEqual(t.selection[1], 50.3)
+
+    def test_overview_scroll_repositions_then_zooms_at_pointer(self):
+        t = self.timeline
+        bar = Overview(t)
+        bar.resize(1036, 20)
+        t.zoom, t.offset = 5, 10
+
+        def wheel(time, modifiers=Qt.NoModifier):
+            point = QPointF(18 + time * 10, 10)
+            event = QWheelEvent(
+                point,
+                bar.mapToGlobal(point),
+                QPoint(),
+                QPoint(0, 120),
+                Qt.NoButton,
+                modifiers,
+                Qt.ScrollUpdate,
+                False,
+            )
+            self.app.sendEvent(bar, event)
+            self.assertTrue(event.isAccepted())
+
+        wheel(15)
+        self.assertAlmostEqual((15 - t.offset) / t.span, 0.25)
+        self.assertAlmostEqual(t.zoom, 7)
+        wheel(65)
+        self.assertAlmostEqual(t.offset + t.span / 2, 65)
+        zoom = t.zoom
+        wheel(65, Qt.ShiftModifier)
+        self.assertEqual(t.zoom, zoom)
+        self.assertLess(t.offset + t.span / 2, 65)
 
     def test_overview_grips_pan_and_reset(self):
         t = self.timeline
