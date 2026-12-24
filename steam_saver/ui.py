@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -63,7 +64,7 @@ from .audio import analyze
 from .crop import CropPanel
 from .desktop import open_folder, open_terminal
 from .discovery import discover, parse_recording, read_markers
-from .edit import ASPECTS, CHANNELS, DEFAULTS, Edit, Layout, Section, timecode
+from .edit import ASPECTS, CHANNELS, DEFAULTS, Edit, Layout, Section, sections_duration, timecode
 from .media import (
     ExportSettings,
     MediaError,
@@ -76,23 +77,24 @@ from .media import (
     prepare_playback_window,
     quality_sample,
 )
+from .platforms import PlatformButton, clip_checks
 from .session import fingerprint, restore
-from .share import ShareDialog
-from .shortcuts import ShortcutDialog, register
+from .share import SettingsDialog, ShareDialog
+from .shortcuts import ShortcutDialog, WindowControls, register
 from .silence import SilenceDialog
 from .timeline import GOLD, PURPLE, Overview, Timeline
 from .tour import Tour
 from .viewer import QualityDialog, Viewer
-from .widgets import Choice, SpeedBox, icon, tool
+from .widgets import ActionButton, Choice, SpeedBox, icon, remaining_time, tool
 
 CRF_HINT = 'Compare quality for a sample size estimate. Choose File size limit for upload caps.'
 
 PROFILES = {
-    'Original size · High quality': (0, 20, 0, 'fast'),
-    '1080p · Balanced': (1080, 23, 0, 'fast'),
-    '720p · Share': (720, 28, 0, 'veryfast'),
-    '480p · Small file': (480, 28, 1, 'veryfast'),
-    '240p · Lo-fi': (240, 42, 0.15, 'veryfast'),
+    'Original size (high quality)': (0, 20, 0, 'fast'),
+    '1080p (balanced)': (1080, 23, 0, 'fast'),
+    '720p (share)': (720, 28, 0, 'veryfast'),
+    '480p (small file)': (480, 28, 1, 'veryfast'),
+    '240p (lo-fi)': (240, 42, 0.15, 'veryfast'),
 }
 
 
@@ -109,6 +111,16 @@ QTabBar::tab { background: #15202d; color: #a4b7ca; padding: 7px; border-bottom:
 QTabBar::tab:selected { background: #203744; color: #b7f5f8; border-color: #58dbe0; }
 QPushButton#tool { padding: 2px; border: none; background: transparent; }
 QPushButton#tool:hover, QPushButton:checked { background: #2a4357; }
+QPushButton#toggle {color:#b4cad8; background:#162330; border:1px solid #415468;}
+QPushButton#toggle:checked {background:#16424c; color:#aff7fa; border-color:#50c4cb;}
+QPushButton#toggle:hover {border-color:#72e6eb;}
+QFrame#exportFooter {background:#162331; border-top:2px solid #33586a;}
+QFrame#exportFooter QLabel {background:transparent;}
+QFrame#selection {background:#13232f; border-left:3px solid #58dbe0; border-radius:4px;}
+QFrame#selection QLabel {background:transparent;}
+QLabel#selectionTitle {color:#77e4ea; font-size:11px; font-weight:bold;}
+QPushButton#keep {background:#1b4446; border-color:#346868; color:#b6f7e9;}
+QPushButton#keep:hover {background:#235659;}
 QPushButton#play { padding: 2px; background: #226673; border: none; }
 QPushButton#play:hover { background: #278693; }
 QScrollBar:vertical { width: 10px; background: #111922; margin: 3px 0; }
@@ -128,6 +140,17 @@ QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; border: 0; }
 QDoubleSpinBox QLineEdit { padding: 0 5px; border: 0; background: transparent; }
 QLineEdit:focus, QComboBox:focus { border-color: #58dbe0; }
 QComboBox QAbstractItemView { background: #1c2937; selection-background-color: #2d5e72; }
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {
+    background:#2d5e72; color:#fff;
+}
+QMenu {background:#18232f; border:1px solid #405267; padding:4px;}
+QMenu::item {padding:6px 26px; border-radius:4px;}
+QMenu::item:selected {background:#2d5e72; color:white;}
+QMenu::item:disabled {color:#8b9eb2;}
+QMenu::separator {height:1px; background:#344456; margin:4px;}
+QPushButton#mute {background:transparent; padding:2px; border:1px solid transparent;}
+QPushButton#mute:hover {background:#2a4357;}
+QPushButton#mute:checked {background:#482a2e; border-color:#c66c6e;}
 QListWidget { background: #141e29; border: 1px solid #253344; border-radius: 4px; outline: none; }
 QListWidget::item { padding: 13px 10px; border-bottom: 1px solid #263341; }
 QListWidget::item:selected { background: #214d60; color: white; border-left: 3px solid #58dbe0; }
@@ -145,8 +168,8 @@ QToolTip { background: #243749; color: #fff; border: 1px solid #4a657d; padding:
 """
 
 
-def button(text, callback, primary=False):
-    b = QPushButton(text)
+def button(text, callback, primary=False, *, symbol=None, key='', color='#d7e4f4'):
+    b = ActionButton(text, symbol, key, color)
     b.clicked.connect(callback)
     if primary:
         b.setObjectName('primary')
@@ -194,16 +217,16 @@ class UploadLimit(QDoubleSpinBox):
         self.setValue(value)
 
 
-FLUXER = {'Free · 25 MB': 25, 'Plutonium · 500 MB': 500}
+FLUXER = {'Free (25 MB)': 25, 'Plutonium (500 MB)': 500}
 DISCORD = {
-    'Free · 20 MB': 20,
-    'Basic / Classic · 50 MB': 50,
-    'Nitro · 1 GB': 1000,
-    'Legacy Free · 8 MB': 8,
-    'Legacy Free · 10 MB': 10,
-    'Legacy Free · 25 MB': 25,
-    'Legacy Nitro · 100 MB': 100,
-    'Legacy Nitro · 500 MB': 500,
+    'Free (20 MB)': 20,
+    'Basic / Classic (50 MB)': 50,
+    'Nitro (1 GB)': 1000,
+    'Legacy Free (8 MB)': 8,
+    'Legacy Free (10 MB)': 10,
+    'Legacy Free (25 MB)': 25,
+    'Legacy Nitro (100 MB)': 100,
+    'Legacy Nitro (500 MB)': 500,
 }
 
 
@@ -340,14 +363,19 @@ class MainWindow(QMainWindow):
         header.addWidget(label('Steam Recording Studio', 'title'))
         header.addWidget(label(f'v{__version__}', 'subtitle'))
         header.addSpacing(15)
-        self.undo_button = tool('undo', 'Undo  ·  Ctrl+Z', self.undo)
-        self.redo_button = tool('redo', 'Redo  ·  Ctrl+Shift+Z', self.redo)
+        self.undo_button = tool('undo', 'Undo (Ctrl+Z)', self.undo, 'Ctrl+Z')
+        self.redo_button = tool('redo', 'Redo (Ctrl+Shift+Z or Ctrl+Y)', self.redo, 'Ctrl+Y')
         header.addWidget(self.undo_button)
         header.addWidget(self.redo_button)
         header.addStretch()
+        self.settings_button = button('Settings', self.open_settings, symbol='settings')
+        header.addWidget(self.settings_button)
         self.tour_button = button('Quick tour', lambda: self.tour.start())
         header.addWidget(self.tour_button)
-        header.addWidget(button('Shortcuts   F1', self.help))
+        self.shortcut_dialog = None
+        header.addWidget(button('Shortcuts', self.help, symbol='keyboard', key='F1'))
+        self.window_controls = WindowControls(self)
+        header.addWidget(self.window_controls)
         outer.addLayout(header)
         split = QSplitter(Qt.Horizontal)
         outer.addWidget(split, 1)
@@ -417,7 +445,7 @@ class MainWindow(QMainWindow):
         for name, value in [('Keep pitch', 'preserve'), ('Shift pitch', 'pitch'), ('Mute', 'mute')]:
             self.clip_sound.addItem(name, value)
         for combo, tip in [
-            (self.clip_rate, 'Section speed for playback and export · Scroll to adjust'),
+            (self.clip_rate, 'Section speed for playback and export (scroll to adjust)'),
             (self.clip_sound, 'Selected section audio'),
         ]:
             combo.setToolTip(tip)
@@ -430,7 +458,7 @@ class MainWindow(QMainWindow):
         split.addWidget(library)
 
     def build_editor(self, split):
-        center = QWidget()
+        center = self.editor = QWidget()
         content = QVBoxLayout(center)
         content.setContentsMargins(12, 0, 12, 0)
         content.setSpacing(7)
@@ -449,13 +477,13 @@ class MainWindow(QMainWindow):
             'QPushButton:checked {background:#16424c;color:#aff7fa;border-color:#50c4cb;}'
         )
         self.stretch.setToolTip(
-            'Stretch the entire image in playback and export · Remembered for this game'
+            'Stretch the entire image in playback and export. Remembered for this game'
         )
         self.aspect = Choice()
         self.aspect.addItems(list(ASPECTS))
         self.aspect.setAccessibleName('Target aspect ratio for this game')
         self.aspect.setToolTip(
-            'Choose a target ratio to enable stretch · Turn Stretch off for the original'
+            'Choose a target ratio to enable stretch. Turn Stretch off for the original'
         )
         self.aspect.activated.connect(self.choose_aspect)
         self.stretch.toggled.connect(self.change_aspect)
@@ -465,7 +493,7 @@ class MainWindow(QMainWindow):
         self.video = Viewer()
         canvas = self.video.canvas
         self.video_zoom = button('Fit', lambda: canvas.set_zoom(1))
-        self.video_zoom.setToolTip('Reset preview zoom · Double-click video')
+        self.video_zoom.setToolTip('Reset preview zoom. Right-click or double-click video')
         self.video_zoom.setFixedWidth(66)
         canvas.zoomChanged.connect(lambda z: self.video_zoom.setText('Fit' if z == 1 else f'{z:.2g}×'))
         top.addWidget(tool('minus', 'Zoom out of video', lambda: canvas.set_zoom(canvas.zoom / 1.5)))
@@ -481,21 +509,34 @@ class MainWindow(QMainWindow):
         self.notice.setWordWrap(True)
         self.notice.hide()
         content.addWidget(self.notice)
+        # Equal side columns keep Play on the video centerline as the clock
+        # and temporary speed controls change width.
+        transport = QGridLayout()
+        transport.setColumnStretch(0, 1)
+        transport.setColumnStretch(2, 1)
+        self.clock = label('00:00:00.000 / 00:00:00', 'clock')
+        self.clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.clock.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        transport.addWidget(self.clock, 0, 0)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(3)
+        self.transport_buttons = []
+        for name, tip, key, fn in [
+            ('back', 'Back 5 seconds', '←', lambda: self.seek_by(-5)),
+            ('previous', 'Previous frame', 'Q', lambda: self.step(-1)),
+            ('play', 'Play or pause', 'Space', self.toggle_play),
+            ('next', 'Next frame', 'E', lambda: self.step(1)),
+            ('forward', 'Forward 5 seconds', '→', lambda: self.seek_by(5)),
+        ]:
+            control = tool(name, f'{tip} ({key})', fn, key)
+            if name == 'play':
+                self.play = control
+                self.play.setObjectName('play')
+            buttons.addWidget(control)
+            self.transport_buttons.append(control)
+        transport.addLayout(buttons, 0, 1)
         controls = QHBoxLayout()
         controls.setSpacing(4)
-        self.play = tool('play', 'Play or pause  ·  Space or K', self.toggle_play)
-        self.play.setObjectName('play')
-        controls.addWidget(self.play)
-        for name, tip, fn in [
-            ('back', 'Back 5 seconds  ·  ←', lambda: self.seek_by(-5)),
-            ('previous', 'Previous frame  ·  Q', lambda: self.step(-1)),
-            ('next', 'Next frame  ·  E', lambda: self.step(1)),
-            ('forward', 'Forward 5 seconds  ·  →', lambda: self.seek_by(5)),
-        ]:
-            controls.addWidget(tool(name, tip, fn))
-        controls.addSpacing(6)
-        self.clock = label('00:00:00.000 / 00:00:00', 'clock')
-        controls.addWidget(self.clock)
         controls.addStretch()
         self.speed = SpeedBox()
         self.rate_owner = None
@@ -512,11 +553,14 @@ class MainWindow(QMainWindow):
         self.volume.setFixedWidth(62)
         self.volume.setToolTip('Volume')
         self.volume.valueChanged.connect(lambda _: self.sync_rate())
-        controls.addWidget(
-            tool('volume', 'Toggle mute', lambda: self.audio.setMuted(not self.audio.isMuted()))
-        )
+        self.mute = tool('volume', 'Mute playback (M)', self.toggle_mute, 'M')
+        self.mute.setObjectName('mute')
+        self.mute.setCheckable(True)
+        self.audio.mutedChanged.connect(self.mute_changed)
+        controls.addWidget(self.mute)
         controls.addWidget(self.volume)
-        content.addLayout(controls)
+        transport.addLayout(controls, 0, 2)
+        content.addLayout(transport)
         self.timeline = Timeline()
         self.timeline.setEnabled(False)
         self.timeline.seek.connect(self.seek_to)
@@ -548,15 +592,20 @@ class MainWindow(QMainWindow):
         self.frame_session = 0
         row = QHBoxLayout()
         row.setSpacing(4)
-        self.prev_marker = tool('left', 'Previous highlight  ·  Shift+←', lambda: self.highlight(-1))
-        self.next_marker = tool('right', 'Next highlight  ·  Shift+→', lambda: self.highlight(1))
+        self.prev_marker = tool(
+            'left', 'Previous highlight (Shift+←)', lambda: self.highlight(-1), 'Shift+←'
+        )
+        self.next_marker = tool(
+            'right', 'Next highlight (Shift+→)', lambda: self.highlight(1), 'Shift+→'
+        )
         row.addWidget(self.prev_marker)
         marker = QLabel()
         marker.setPixmap(icon('marker', GOLD).pixmap(16, 16))
         row.addWidget(marker)
-        row.addWidget(label('Markers', 'subtitle'))
+        self.marker_label = label('Markers', 'subtitle')
+        row.addWidget(self.marker_label)
         row.addSpacing(2)
-        self.screenshots = QPushButton(icon('photo', PURPLE), 'Screenshots')
+        self.screenshots = ActionButton('Screenshots', 'photo', color=PURPLE)
         self.screenshots.setCheckable(True)
         self.screenshots.setChecked(self.config.get('screenshots', False))
         self.screenshots.setAccessibleName('Include screenshots when skipping')
@@ -570,65 +619,83 @@ class MainWindow(QMainWindow):
         row.addWidget(self.screenshots)
         row.addWidget(self.next_marker)
         row.addStretch()
-        self.silence_button = button('Silence…', self.review_silence)
+        self.silence_button = button('Silence…', self.review_silence, symbol='silence', color=GOLD)
         self.silence_button.setEnabled(False)
         row.addWidget(self.silence_button)
+        divider = QFrame()
+        divider.setFixedSize(1, 21)
+        divider.setStyleSheet('background:#415467;')
+        row.addSpacing(5)
+        row.addWidget(divider)
+        row.addSpacing(5)
         row.addWidget(
             tool('minus', 'Zoom out of timeline', lambda: self.timeline.set_zoom(self.timeline.zoom / 2))
         )
         row.addWidget(
             tool('add', 'Zoom into timeline', lambda: self.timeline.set_zoom(self.timeline.zoom * 2))
         )
-        self.fit_sections = button('Fit kept', self.timeline.fit_kept)
-        self.fit_sections.setToolTip('Zoom to all kept sections  ·  Shift+F')
+        self.fit_sections = button('Fit sections', self.timeline.fit_kept, key='Shift+F')
+        self.fit_sections.setToolTip('Zoom to all kept sections (Shift+F)')
         row.addWidget(self.fit_sections)
         row.addWidget(tool('fit', 'Fit recording', lambda: self.timeline.set_zoom(1)))
         content.addLayout(row)
         self.overview = Overview(self.timeline)
         content.addWidget(self.overview)
         content.addWidget(self.timeline)
+        panel = QFrame()
+        panel.setObjectName('selection')
+        selection = QVBoxLayout(panel)
+        selection.setContentsMargins(10, 6, 8, 6)
+        selection.setSpacing(5)
         select = QHBoxLayout()
+        select.setSpacing(6)
+        select.addWidget(label('SELECTION', 'selectionTitle'))
         self.in_time, self.out_time = QLineEdit(), QLineEdit()
-        for title, field, which in [
-            ('Set in', self.in_time, 'start'),
-            ('Set out', self.out_time, 'end'),
+        for title, field, which, key in [
+            ('Set in', self.in_time, 'start', 'I'),
+            ('Set out', self.out_time, 'end', 'O'),
         ]:
             field.setText('00:00:00.000')
-            field.setMaximumWidth(118)
+            field.setMaximumWidth(110)
             field.setMinimumWidth(96)
             field.editingFinished.connect(self.read_selection)
-            control = button(title, lambda checked=False, key=which: self.set_boundary(key))
-            control.setToolTip(f'Set {which} at playhead  ·  ' + ('I' if which == 'start' else 'O'))
+            control = button(title, lambda checked=False, edge=which: self.set_boundary(edge), key=key)
+            control.setToolTip(f'Set {which} at playhead ({key})')
             select.addWidget(control)
             select.addWidget(field)
         self.selection_length = label('', 'subtitle')
         select.addWidget(self.selection_length)
         select.addStretch()
-        select.addWidget(button('Play selection', self.preview_selection))
-        content.addLayout(select)
+        selection.addLayout(select)
         actions = QHBoxLayout()
-        for title, tip, fn in [
-            ('Keep only', 'Replace the edit with this selection  ·  Ctrl+K', self.trim_selection),
-            ('Add section', 'Include the selection in the edit  ·  A', self.add_selection),
-            ('Remove section', 'Exclude the selection  ·  X', self.cut_selection),
-            ('Reset edit', 'Restore the full recording', self.full_recording),
-        ]:
-            action = button(title, fn)
-            if title == 'Keep only':
-                self.keep_button = action
-            elif title == 'Add section':
-                self.add_button = action
-                action.setMinimumWidth(action.fontMetrics().horizontalAdvance('Extend section') + 22)
-                tip = 'Add missing footage · A   /   Hold Shift to extend and merge · Shift+A'
-            action.setToolTip(tip)
+        actions.setSpacing(5)
+        self.keep_button = button(
+            'Keep only', self.trim_selection, symbol='keep', key='Ctrl+K', color='#80f1ce'
+        )
+        self.keep_button.setObjectName('keep')
+        self.keep_button.setToolTip('Replace the edit with the selection (Ctrl+K)')
+        self.add_button = button(
+            'Add section', self.add_selection, symbol='add', key='A', color='#80f1ce'
+        )
+        self.add_button.setToolTip('Add missing footage (A). Hold Shift to extend and merge (Shift+A).')
+        remove = button('Remove section', self.cut_selection, symbol='minus', key='X', color='#ffafa2')
+        remove.setToolTip('Exclude the selection. X removes selected crop keys first.')
+        for action in (self.keep_button, self.add_button, remove):
             actions.addWidget(action)
-        content.addLayout(actions)
+        actions.addStretch()
+        self.play_range = button('Play selection', self.preview_selection, symbol='play', key='P')
+        self.play_range.setToolTip('Play selection (P)')
+        self.play_range.setAccessibleName('Play selection')
+        actions.addWidget(self.play_range)
+        selection.addLayout(actions)
+        content.addWidget(panel)
         bottom = QHBoxLayout()
-        bottom.addWidget(button('Split  ·  C', self.split_section))
+        bottom.addWidget(button('Split', self.split_section, symbol='split', key='C'))
+        bottom.addWidget(button('Reset edit', self.full_recording, symbol='refresh'))
         bottom.addStretch()
         self.output_summary = label('', 'subtitle')
         bottom.addWidget(self.output_summary)
-        bottom.addWidget(button('Play edit', self.preview_edit))
+        bottom.addWidget(button('Play edit', self.preview_edit, symbol='play', key='Shift+P'))
         content.addLayout(bottom)
         split.addWidget(center)
 
@@ -693,19 +760,24 @@ class MainWindow(QMainWindow):
         self.timeline.setFocus()
 
     def build_export(self, split):
-        scroll = QScrollArea()
+        pane = QWidget()
+        pane.setMinimumWidth(296)
+        outer = QVBoxLayout(pane)
+        outer.setContentsMargins(0, 6, 0, 0)
+        outer.setSpacing(0)
+        scroll = self.sidebar = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         side = QWidget()
         sidebar = QVBoxLayout(side)
-        sidebar.setContentsMargins(14, 6, 14, 12)
+        sidebar.setContentsMargins(12, 12, 12, 12)
         sidebar.setSpacing(12)
         self.inspector = QTabBar()
         for title in ('Export', 'Crop', 'Color'):
             self.inspector.addTab(title)
         self.inspector.setExpanding(True)
         self.inspector.setDrawBase(False)
-        sidebar.addWidget(self.inspector)
+        outer.addWidget(self.inspector)
         self.encode_panel = QWidget()
         encoding = QVBoxLayout(self.encode_panel)
         encoding.setSpacing(12)
@@ -742,7 +814,7 @@ class MainWindow(QMainWindow):
         self.quality = choice(
             'Quality (CRF)',
             [
-                (f'{title} · {value}', value)
+                (f'{title} ({value})', value)
                 for title, value in [
                     ('Excellent', 16),
                     ('High', 20),
@@ -846,58 +918,16 @@ class MainWindow(QMainWindow):
         self.adjust_panel.hide()
         self.inspector.currentChanged.connect(self.change_inspector)
         sidebar.addWidget(self.adjust_panel)
-        self.quality_button = button('Compare export quality', self.preview_quality)
-        self.quality_button.setToolTip('Encode a temporary sample near the playhead  ·  Ctrl+P')
-        sidebar.addWidget(self.quality_button)
-        divider = QFrame()
-        divider.setFixedHeight(1)
-        divider.setStyleSheet('background:#304155;')
-        sidebar.addWidget(divider)
-        sidebar.addSpacing(1)
-        sidebar.addWidget(label('SAVE TO', 'section'))
-        row = QHBoxLayout()
-        self.destination = QLineEdit()
-        self.destination.setAccessibleName('Export folder')
-        self.destination.editingFinished.connect(self.remember_folder)
-        self.destination.textChanged.connect(self.destination.setToolTip)
-        row.addWidget(self.destination, 1)
-        self.browse_button = tool('folder', 'Choose export folder', self.browse_output)
-        row.addWidget(self.browse_button)
-        sidebar.addLayout(row)
-        self.filename = QLineEdit()
-        self.filename.setAccessibleName('MP4 filename')
-        self.filename.setPlaceholderText('Filename.mp4')
-        self.filename.textChanged.connect(self.filename.setToolTip)
-        sidebar.addWidget(self.filename)
-        self.export_button = button('Export MP4', self.export, True)
-        sidebar.addWidget(self.export_button)
-        self.sidebar = scroll
-        self.multiple = False
-        self.progress, self.total_bar = QProgressBar(), QProgressBar()
-        self.stage_text, self.total_text = label(''), label('')
-        for title, bar in [(self.stage_text, self.progress), (self.total_text, self.total_bar)]:
-            sidebar.addWidget(title)
-            bar.setRange(0, 1000)
-            bar.setTextVisible(False)
-            bar.setFixedHeight(8)
-            sidebar.addWidget(bar)
-        self.timing = label('', 'clock')
-        self.timing.setWordWrap(True)
-        self.timing.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-        sidebar.addWidget(self.timing)
-        self.task_duration = 0
-        self.cancel_button = button('Cancel task', self.cancel_task)
-        sidebar.addWidget(self.cancel_button)
-        self.task_label = label('', 'subtitle')
-        self.task_label.setWordWrap(True)
-        self.task_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        sidebar.addWidget(self.task_label)
         sidebar.addStretch()
         scroll.setWidget(side)
-        scroll.setMinimumWidth(296)
-        split.addWidget(scroll)
+        outer.addWidget(scroll, 1)
+        self.export_footer = QFrame()
+        self.export_footer.setObjectName('exportFooter')
+        self.build_export_footer()
+        outer.addWidget(self.export_footer)
+        split.addWidget(pane)
         self.profile.activated.connect(self.apply_profile)
-        self.profile.setToolTip('Export preset · Choose a starting point, then customize below')
+        self.profile.setToolTip('Export preset. Choose a starting point, then customize below')
         self.choices = {
             'resolution': self.resolution,
             'mode': self.mode,
@@ -908,6 +938,74 @@ class MainWindow(QMainWindow):
             widget.currentIndexChanged.connect(self.settings_changed)
         self.bitrate.valueChanged.connect(self.settings_changed)
         self.limit.valueChanged.connect(self.settings_changed)
+
+    def build_export_footer(self):
+        footer = QVBoxLayout(self.export_footer)
+        footer.setContentsMargins(12, 10, 12, 8)
+        footer.setSpacing(7)
+        self.quality_button = button(
+            'Compare export quality', self.preview_quality, symbol='compare', key='Ctrl+P'
+        )
+        self.quality_button.setToolTip('Encode a temporary sample near the playhead (Ctrl+P)')
+        footer.addWidget(self.quality_button)
+        self.selection_only = ActionButton('Selection only: off', 'keep')
+        self.selection_only.setCheckable(True)
+        self.selection_only.toggled.connect(self.change_export_scope)
+        self.selection_only.setObjectName('toggle')
+        self.selection_only.setToolTip(
+            'When on, export only kept footage inside the cyan selection, in list order.'
+        )
+        footer.addWidget(self.selection_only)
+        row = QHBoxLayout()
+        self.export_info = label('', 'subtitle')
+        self.export_info.setWordWrap(True)
+        self.export_info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        row.addWidget(self.export_info, 1)
+        self.platform_checks = PlatformButton()
+        row.addWidget(self.platform_checks)
+        footer.addLayout(row)
+        footer.addWidget(label('SAVE TO', 'section'))
+        row = QHBoxLayout()
+        self.destination = QLineEdit()
+        self.destination.setAccessibleName('Export folder')
+        self.destination.editingFinished.connect(self.remember_folder)
+        self.destination.textChanged.connect(self.destination.setToolTip)
+        row.addWidget(self.destination, 1)
+        self.browse_button = tool('folder', 'Choose export folder', self.browse_output)
+        row.addWidget(self.browse_button)
+        footer.addLayout(row)
+        self.filename = QLineEdit()
+        self.filename.setAccessibleName('MP4 filename')
+        self.filename.setPlaceholderText('Filename.mp4')
+        self.filename.textChanged.connect(self.filename.setToolTip)
+        footer.addWidget(self.filename)
+        self.export_button = button(
+            'Export MP4', self.export, True, symbol='export', key='Ctrl+E', color='#0b252b'
+        )
+        footer.addWidget(self.export_button)
+        self.multiple = False
+        self.progress, self.total_bar = QProgressBar(), QProgressBar()
+        self.stage_text, self.total_text = label(''), label('')
+        for title, bar in [(self.stage_text, self.progress), (self.total_text, self.total_bar)]:
+            footer.addWidget(title)
+            bar.setRange(0, 1000)
+            bar.setTextVisible(False)
+            bar.setFixedHeight(8)
+            footer.addWidget(bar)
+        self.timing = label('', 'clock')
+        self.timing.setWordWrap(True)
+        self.timing.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        footer.addWidget(self.timing)
+        self.task_duration = 0
+        self.cancel_button = button('Cancel task', self.cancel_task)
+        footer.addWidget(self.cancel_button)
+        self.task_label = label('', 'subtitle')
+        self.task_label.setTextFormat(Qt.PlainText)
+        self.task_label.setMaximumHeight(self.task_label.fontMetrics().lineSpacing() * 2 + 4)
+        self.task_label.setWordWrap(True)
+        self.task_label.hide()
+        self.task_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.task_label)
 
     def start_job(self, fn, result, error=None, progress=None):
         job = Job(fn)
@@ -934,7 +1032,7 @@ class MainWindow(QMainWindow):
             count = len(self.recordings)
             files = '1 recording' if count == 1 else f'{count} recordings'
             folders = '1 folder' if len(roots) == 1 else f'{len(roots)} folders'
-            self.library_info.setText(f'{files} · {folders}')
+            self.library_info.setText(f'{files} in {folders}')
             self.library_info.setToolTip('\n'.join(map(str, roots)) or 'Use + to add a recording folder')
             self.statusBar().showMessage(
                 f'Found {len(self.recordings)} recordings'
@@ -960,6 +1058,9 @@ class MainWindow(QMainWindow):
                     self.timeline.setEnabled(False)
                     self.silence_button.setEnabled(False)
                     self.history, self.future, self.edit = [], [], None
+                    self.selection_only.setChecked(False)
+                    self.export_info.clear()
+                    self.platform_checks.set_checks([])
                     self.cuts_list.clear()
                     self.adjust_panel.setEnabled(False)
                     self.set_busy_controls()
@@ -981,7 +1082,7 @@ class MainWindow(QMainWindow):
         selected = None
         query = self.search.text().casefold()
         for recording in self.recordings:
-            text = f'{recording.game}\n{recording.date:%d %b %Y · %H:%M}\n{timecode(recording.duration)}  ·  {recording.kind}'
+            text = f'{recording.game}\n{recording.date:%d %b %Y, %H:%M}\n{timecode(recording.duration)}   {recording.kind}'
             if query not in text.casefold():
                 continue
             item = QListWidgetItem(text)
@@ -1095,6 +1196,9 @@ class MainWindow(QMainWindow):
         self.temp_speed = None
         self.apply_speed.hide()
         self.history, self.future, self.edit = [], [], None
+        self.selection_only.setChecked(False)
+        self.export_info.clear()
+        self.platform_checks.set_checks([])
         self.hide_frame()
         self.timeline.active = -1
         self.timeline.drag = None
@@ -1167,7 +1271,7 @@ class MainWindow(QMainWindow):
             self.audio_tracks.blockSignals(True)
             self.audio_tracks.clear()
             for idx, track in enumerate(t for t in recording.tracks if t.kind == 'audio'):
-                self.audio_tracks.addItem(f'Track {idx + 1} · {track.codec}', idx)
+                self.audio_tracks.addItem(f'Track {idx + 1} ({track.codec})', idx)
             self.audio_tracks.addItem('No audio', -1)
             self.audio_tracks.setCurrentIndex(max(0, self.audio_tracks.findData(view.get('track', 0))))
             self.audio_tracks.blockSignals(False)
@@ -1178,7 +1282,7 @@ class MainWindow(QMainWindow):
                 f'{timecode(self.timeline.position, True)} / {timecode(recording.duration)}'
             )
             self.meta.setText(
-                f'{recording.date:%d %b %Y · %H:%M}    /    {recording.video.height}p   ≈{self.fps:.0f} fps'
+                f'{recording.date:%d %b %Y, %H:%M}    /    {recording.video.height}p   ≈{self.fps:.0f} fps'
             )
             self.meta.setToolTip(
                 f'{recording.video.width} × {recording.video.height}  ·  {recording.video.codec}  ·  {recording.size / 1e9:.2f} GB  ·  {len(recording.video.segments):,} fragments  ·  App {recording.appid}'
@@ -1557,6 +1661,16 @@ class MainWindow(QMainWindow):
         else:
             self.request_window(seconds, playing)
 
+    def toggle_mute(self):
+        self.audio.setMuted(not self.audio.isMuted())
+
+    def mute_changed(self, muted):
+        self.mute.setChecked(muted)
+        self.mute.setIcon(icon('muted', '#ffaaaa') if muted else icon('volume'))
+        action = 'Unmute playback' if muted else 'Mute playback'
+        self.mute.setToolTip(f'{action} (M)')
+        self.mute.setAccessibleName(action)
+
     def toggle_play(self):
         if not self.playlist:
             return
@@ -1685,6 +1799,8 @@ class MainWindow(QMainWindow):
         self.in_time.setText(timecode(a, True))
         self.out_time.setText(timecode(b, True))
         self.selection_length.setText(timecode(b - a, True))
+        if self.selection_only.isChecked():
+            self.update_estimate(self.export_settings())
         self.timeline.update()
 
     def read_selection(self):
@@ -1753,11 +1869,12 @@ class MainWindow(QMainWindow):
         self.set_source_position(position, False)
 
     def screenshot_state(self, enabled):
-        self.screenshots.setText('Screenshots on' if enabled else 'Screenshots off')
+        prefix = 'Photos' if self.editor.width() < 650 else 'Screenshots'
+        self.screenshots.setText(prefix + (' on' if enabled else ' off'))
         self.screenshots.setToolTip(
             'Jump to markers and screenshots'
             if enabled
-            else 'Jump to markers only · Click to include screenshots'
+            else 'Jump to markers only. Click to include screenshots'
         )
 
     def toggle_screenshots(self, enabled):
@@ -1885,12 +2002,29 @@ class MainWindow(QMainWindow):
             if item:
                 self.timeline.fit_range(*item.data(Qt.UserRole))
                 return True
+        if obj is self.editor and event.type() == QEvent.Resize:
+            width = event.size().width()
+            compact = width < 780
+            self.marker_label.setVisible(width >= 650)
+            self.meta.setVisible(width >= 670)
+            self.screenshot_state(self.screenshots.isChecked())
+            self.play_range.setText('' if width < 650 else 'Play selection')
+            self.selection_length.setVisible(width >= 595)
+            for control in self.prev_marker, self.next_marker, self.fit_sections, self.mute:
+                control.compact = compact
+                control.updateGeometry()
+            for control in self.transport_buttons:
+                control.compact = compact
+                control.setFixedWidth(30 if compact else 86 if control is self.play else 58)
+            self.volume.setFixedWidth(42 if event.size().width() < 620 else 62)
         if event.type() in (QEvent.KeyPress, QEvent.KeyRelease) and event.key() == Qt.Key_Shift:
+            self.add_button.set_key('Shift+A' if event.type() == QEvent.KeyPress else 'A')
             self.add_button.setText(
                 'Extend section' if event.type() == QEvent.KeyPress else 'Add section'
             )
         elif obj is self and event.type() == QEvent.WindowDeactivate:
             self.add_button.setText('Add section')
+            self.add_button.set_key('A')
         return super().eventFilter(obj, event)
 
     def focus_section(self, index):
@@ -2123,11 +2257,11 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(
                 f'{timecode(a)}  →  {timecode(b)}'
                 if b - a >= 1
-                else f'{timecode(a, True)}  ·  {(b - a) * 1000:.0f} ms'
+                else f'{timecode(a, True)}   {(b - a) * 1000:.0f} ms'
             )
             if not excluded:
                 clip = self.edit.sections[i]
-                speed = f'  ·  {clip.speed:g}×' if clip.speed != 1 else ''
+                speed = f'   {clip.speed:g}×' if clip.speed != 1 else ''
                 item.setText(self.section_title(i) + '\n' + item.text() + speed)
             if not excluded and self.edit.sections[i].colors:
                 item.setIcon(icon('settings', '#61dce7'))
@@ -2393,6 +2527,50 @@ class MainWindow(QMainWindow):
                 self.estimate.setText(CRF_HINT)
             self.save_timer.start()
 
+    def change_export_scope(self, selected):
+        self.selection_only.setText('Selection only: on' if selected else 'Selection only: off')
+        if self.edit:
+            self.update_estimate(self.export_settings())
+
+    def export_sections(self):
+        if not self.edit:
+            return []
+        selection = self.timeline.selection if self.selection_only.isChecked() else None
+        return self.edit.export_sections(selection)
+
+    def update_output_info(self, settings=None):
+        if not self.recording or not self.edit:
+            self.export_info.clear()
+            self.platform_checks.set_checks([])
+            return
+        settings = settings or self.export_settings()
+        width, height = settings.dimensions(self.recording)
+        duration = settings.duration
+        if duration <= 0.01:
+            self.platform_checks.set_checks([])
+            self.export_info.setText(
+                'No kept footage in the selection.'
+                if self.selection_only.isChecked()
+                else 'Keep some footage to export.'
+            )
+            return
+        if not width or not height:
+            self.platform_checks.set_checks([])
+            self.export_info.setText(f'{timecode(duration, True)}   /   Unknown video size')
+            return
+        self.export_info.setText(f'{width} × {height}   /   {timecode(duration, True)}')
+        audio = self.audio_tracks.currentData() != -1
+        self.platform_checks.set_checks(
+            clip_checks(
+                width,
+                height,
+                duration,
+                self.fps,
+                size_mb=settings.estimate_mb(duration, audio) if settings.bitrate_mbps else None,
+                bitrate=settings.bitrate_mbps,
+            )
+        )
+
     def export_settings(self):
         values = self.edit.adjustments if self.edit else DEFAULTS
         return ExportSettings(
@@ -2403,9 +2581,10 @@ class MainWindow(QMainWindow):
             preset=self.preset.currentData(),
             aspect=self.video.canvas.aspect,
             portrait=bool(self.edit and self.edit.portrait),
+            crop_aspect=self.edit.crop_aspect if self.edit else 9 / 16,
             layout=self.edit.layout if self.edit else Layout(),
             crop=self.edit.crop if self.edit else (0.5, 0.5, 1),
-            sections=tuple(deepcopy(self.edit.sections)) if self.edit else (),
+            sections=tuple(deepcopy(self.export_sections())),
             **{k.lower(): value for k, value in values.items()},
         )
 
@@ -2458,16 +2637,24 @@ class MainWindow(QMainWindow):
                 break
         else:
             self.profile.setCurrentText('Custom')
+        self.update_estimate(settings)
+        self.save_settings()
+
+    def update_estimate(self, settings):
+        plan = settings
+        mode = self.mode.currentIndex()
         self.valid_budget = True
         if mode and self.edit:
             audio = self.audio_tracks.currentData() != -1
-            duration = self.edit.output_duration
+            duration = settings.duration
             try:
-                plan = settings.budget(duration, audio, len(self.edit.kept()))
+                plan = settings.budget(duration, audio, len(settings.sections))
                 approx = plan.estimate_mb(duration, audio)
                 if mode == 2:
                     sound = f' + {plan.audio_kbps} kb/s audio' if audio else ''
-                    text = f'≈ {approx:,.2f} MB · Two passes\n{plan.bitrate_mbps:.2f} Mb/s video{sound}.'
+                    text = (
+                        f'≈ {approx:,.2f} MB in two passes\n{plan.bitrate_mbps:.2f} Mb/s video{sound}.'
+                    )
                 else:
                     text = f'About {approx:,.2f} MB. Actual size varies with motion.'
             except MediaError as error:
@@ -2479,10 +2666,10 @@ class MainWindow(QMainWindow):
             text = 'Enter a video bitrate in Mb/s.'
         else:
             text = CRF_HINT
+        self.update_output_info(plan)
         self.estimate.setText(text)
         self.estimate.setStyleSheet('' if self.valid_budget else 'color: #ffc66a;')
         self.set_busy_controls()
-        self.save_settings()
 
     def restore_settings(self):
         for obsolete in ('blender', 'right_select'):
@@ -2566,20 +2753,23 @@ class MainWindow(QMainWindow):
         ready = self.playlist is not None
         busy = self.runner is not None
         self.tour_button.setEnabled(not busy)
+        self.settings_button.setEnabled(not busy)
         self.undo_button.setEnabled(bool(self.history))
         self.redo_button.setEnabled(bool(self.future))
         self.prev_marker.setEnabled(bool(self.highlights()))
         self.next_marker.setEnabled(bool(self.highlights()))
         self.source_button.setEnabled(bool(self.recording))
         self.terminal.setEnabled(bool(self.recording))
-        self.export_button.setEnabled(
+        self.selection_only.setEnabled(ready and not busy)
+        can_export = (
             ready
             and not busy
             and self.valid_budget
             and self.edit is not None
-            and self.edit.output_duration > 0.01
+            and sections_duration(self.export_sections()) > 0.01
         )
-        self.quality_button.setEnabled(ready and not busy and self.valid_budget)
+        self.export_button.setEnabled(can_export)
+        self.quality_button.setEnabled(can_export)
         self.audio_tracks.setEnabled(ready and not busy)
         self.stretch.setEnabled(ready and not busy)
         self.aspect.setEnabled(ready and not busy)
@@ -2609,15 +2799,16 @@ class MainWindow(QMainWindow):
                     self.written = 0
                 self.task_fraction = value
                 elapsed = now - self.task_started
-                eta = 'Estimating…'
-                if value >= 0.99:
-                    eta = 'Finishing…'
-                elif value > 0.001 and elapsed >= 0.6:
-                    eta = '≈ ' + timecode(max(1, round(elapsed * (1 - value) / value))) + ' left'
+                eta = remaining_time(elapsed, value)
                 digits = self.task_duration < 1
                 self.timing.setText(
                     f'{timecode(self.written, digits)} / {timecode(self.task_duration, digits)} encoded\n{eta}'
                 )
+
+    def set_task_message(self, message):
+        self.task_label.setText(message)
+        self.task_label.setToolTip(message)
+        self.task_label.setVisible(bool(message))
 
     def begin_task(self, text, multiple=False, duration=0):
         self.task_duration = duration
@@ -2630,9 +2821,8 @@ class MainWindow(QMainWindow):
         self.report_progress(0)
         self.runner = Runner()
         self.progress.setValue(0)
-        self.task_label.setText(text)
+        self.set_task_message(text)
         self.set_busy_controls()
-        QTimer.singleShot(0, lambda: self.sidebar.ensureWidgetVisible(self.cancel_button))
         return self.runner
 
     def end_task(self):
@@ -2644,7 +2834,7 @@ class MainWindow(QMainWindow):
     def cancel_task(self):
         if self.runner:
             self.runner.cancel()
-            self.task_label.setText('Cancelling…')
+            self.set_task_message('Cancelling…')
 
     def preview_quality(self):
         if not self.playlist or self.runner or not self.valid_budget:
@@ -2653,8 +2843,13 @@ class MainWindow(QMainWindow):
         self.timeline.setFocus()
         playlist = self.playlist
         position = self.cursor_time()
-        duration = self.edit.output_duration
-        settings = self.export_settings().budget(duration, playlist.has_audio, len(self.edit.kept()))
+        settings = self.export_settings()
+        duration = settings.duration
+        if duration <= 0.01:
+            return
+        if self.selection_only.isChecked() and not settings.at(position).clip:
+            position = settings.sections[0].start
+        settings = settings.budget(duration, playlist.has_audio, len(settings.sections))
         directory = Path(tempfile.mkdtemp(prefix='preview-', dir=self.temp.name))
         dialog = QualityDialog(self)
         runner = self.begin_task('Preparing preview…')
@@ -2685,18 +2880,18 @@ class MainWindow(QMainWindow):
         def complete(result):
             self.end_task()
             if runner.cancelled.is_set():
-                self.task_label.clear()
+                self.set_task_message('')
                 dismissed()
                 return
             paths, estimate = result
-            self.task_label.clear()
+            self.set_task_message('')
             if estimate:
                 self.estimate.setText(estimate + '. Use File size limit for a hard cap.')
             dialog.ready(*paths, estimate)
 
         def fail(message):
             self.end_task()
-            self.task_label.clear()
+            self.set_task_message('')
             if dialog.isVisible():
                 dialog.reject()
             else:
@@ -2708,6 +2903,9 @@ class MainWindow(QMainWindow):
 
     def export(self):
         if not self.playlist or self.runner or not self.valid_budget or not self.edit.kept():
+            return
+        settings = self.export_settings()
+        if settings.duration <= 0.01:
             return
         folder = Path(self.destination.text()).expanduser()
         if not self.destination.text() or not folder.is_dir():
@@ -2728,18 +2926,17 @@ class MainWindow(QMainWindow):
         self.player.pause()
         runner = self.begin_task(
             'Exporting kept sections…',
-            self.mode.currentIndex() == 2 or len(self.edit.sections) > 1,
-            self.edit.output_duration,
+            self.mode.currentIndex() == 2 or len(settings.sections) > 1,
+            settings.duration,
         )
         playlist = self.playlist
-        ranges = self.edit.kept()
-        settings = self.export_settings()
+        ranges = [s.bounds for s in settings.sections]
 
         def complete(result):
             self.end_task()
             if self.filename.text() == result.name and self.destination.text() == str(result.parent):
                 self.default_name()
-            self.task_label.setText(f'Saved {result.stat().st_size / 1e6:,.2f} MB · {result.name}')
+            self.set_task_message(f'Saved {result.name} ({result.stat().st_size / 1e6:,.2f} MB)')
             self.statusBar().showMessage('Export complete: ' + str(result))
             dialog = ShareDialog(self, result)
             dialog.exec()
@@ -2747,7 +2944,7 @@ class MainWindow(QMainWindow):
 
         def fail(message):
             self.end_task()
-            self.task_label.setText(message)
+            self.set_task_message(message)
             self.show_error(message) if message != 'Cancelled' else None
 
         def render(progress):
@@ -2767,19 +2964,25 @@ class MainWindow(QMainWindow):
     def show_error(self, message):
         QMessageBox.warning(self, 'Steam Recording Studio', message)
 
+    def open_settings(self):
+        dialog = SettingsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def help(self):
-        dialog = ShortcutDialog(self.bindings, getattr(self, 'scan_errors', []), self)
-        shade = QWidget(self)
-        shade.setStyleSheet('background-color: rgba(0,0,0,105);')
-        shade.setGeometry(self.rect())
-        shade.show()
-        shade.raise_()
-        try:
-            dialog.exec()
-        finally:
-            shade.hide()
-            shade.deleteLater()
-            dialog.deleteLater()
+        if self.shortcut_dialog is None:
+            self.shortcut_dialog = ShortcutDialog(self.bindings, getattr(self, 'scan_errors', []), self)
+            self.shortcut_dialog.finished.connect(self.close_shortcuts)
+        if self.shortcut_dialog.isMinimized():
+            self.shortcut_dialog.showNormal()
+        self.shortcut_dialog.show()
+        self.shortcut_dialog.raise_()
+        self.shortcut_dialog.activateWindow()
+        self.shortcut_dialog.search.setFocus()
+
+    def close_shortcuts(self):
+        self.shortcut_dialog.deleteLater()
+        self.shortcut_dialog = None
 
     def closeEvent(self, event):
         self.analysis.set()
@@ -2797,5 +3000,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             QTimer.singleShot(500, self.close)
             return
+        if self.shortcut_dialog:
+            self.shortcut_dialog.close()
         self.temp.cleanup()
         event.accept()

@@ -92,6 +92,42 @@ def exercise(window):
     yield lambda: window.current_window and not window.loading_source
     assert window.playlist.has_audio and window.player.hasAudio()
     assert window.retried_open
+    timeline.setFocus()
+    original = window.mute.icon().cacheKey()
+    assert window.audio.isMuted() and window.mute.isChecked()
+    QTest.keyClick(timeline, Qt.Key_M)
+    assert not window.audio.isMuted() and not window.mute.isChecked()
+    assert window.mute.icon().cacheKey() != original and 'Mute' in window.mute.toolTip()
+    window.mute.click()
+    assert window.audio.isMuted() and window.mute.isChecked()
+    assert 'Unmute' in window.mute.toolTip()
+    checks = window.platform_checks
+    checks.click()
+    assert checks.card.isVisible()
+    QTest.mouseMove(checks.rows[0])
+    yield lambda: 'vertical' in checks.detail.text()
+    checks.hide_card()
+    # Slow all 130 seconds past both duration limits, then export a short range.
+    section = window.edit.sections[0]
+    section.speed = 0.5
+    window.update_edit()
+    assert len(checks.checks[0].warnings) == 2  # landscape and too long
+    before = timeline.selection
+    window.set_selection(10, 30)
+    window.selection_only.click()
+    assert window.export_settings().duration == 40
+    assert len(checks.checks[0].warnings) == 1
+    window.selection_only.click()
+    assert len(checks.checks[0].warnings) == 2
+    section.speed = 1
+    window.set_selection(*before)
+    window.update_edit()
+    footer = window.export_footer.geometry()
+    for tab in (1, 2, 0):
+        window.inspector.setCurrentIndex(tab)
+        yield lambda: window.export_footer.isVisible()
+        assert window.export_footer.geometry() == footer
+        assert window.selection_only.y() > window.quality_button.y()
     assert not window.stretch.isChecked()
     window.aspect.setCurrentText('4:3')
     window.aspect.activated.emit(window.aspect.currentIndex())
@@ -200,6 +236,15 @@ def exercise(window):
     window.selection_changed(31, 34)
     window.cut_selection()
     assert window.edit.kept() == [(25, 31), (34, 40)]
+    window.selection_only.click()
+    assert not window.platform_checks.isVisible()
+    assert not window.export_button.isEnabled() and 'No kept footage' in window.export_info.text()
+    window.set_selection(30, 36)
+    assert window.platform_checks.isVisible()
+    assert window.export_button.isEnabled() and window.export_settings().duration == 3
+    window.set_selection(31, 34)
+    window.selection_only.click()
+    assert window.export_settings().duration == 12
     items = window.cuts_list
     QTest.mouseClick(items.viewport(), Qt.MiddleButton, pos=items.visualItemRect(items.item(1)).center())
     assert 6 < timeline.span < 7 and timeline.offset < 34 and 40 < timeline.offset + timeline.span
@@ -286,6 +331,9 @@ def exercise(window):
     assert window.filename.text().endswith('.mp4')
     window.adjustments['Brightness'].setValue(10)
     window.video.canvas.set_zoom(2)
+    QTest.mouseClick(window.video.canvas, Qt.RightButton)
+    assert window.video.canvas.zoom == 1
+    window.video.canvas.set_zoom(2)
     assert not window.video.canvas.image.isNull()
     window.selection_changed(10, 15)
     timeline.setFocus()
@@ -336,8 +384,17 @@ def exercise(window):
     window.save_edit()
     saved = json.loads(window.edit_path().read_text())
     assert saved['adjustments']['Brightness'] == 10 and saved['sections'][0]['colors'] == {'Gamma': 115}
-    dialog = ShortcutDialog(window.bindings, [], window)
-    dialog.show()
+    window.help()
+    dialog = window.shortcut_dialog
+    assert isinstance(dialog, ShortcutDialog) and not dialog.isModal()
+    window.help()
+    assert window.shortcut_dialog is dialog
+    window.activateWindow()
+    yield lambda: window.isActiveWindow()
+    assert dialog.isVisible() and not QApplication.activeModalWidget()
+    timeline.setFocus()
+    QTest.keyClick(timeline, Qt.Key_F1)
+    assert window.shortcut_dialog is dialog
     dialog.search.setText('play or pause')
     assert not dialog.rows['Playback'][0].isHidden() and dialog.rows['Editing'][0].isHidden()
     assert 'Blender' not in dialog.rows
@@ -391,6 +448,19 @@ def exercise(window):
     assert window.edit.portrait and window.video.canvas.edit_crop
     assert crop.key.icon().pixmap(16, 16).toImage().pixelColor(8, 8).name() == '#ffdb42'
     canvas = window.video.canvas
+    with patch.object(QInputDialog, 'getText', return_value=('7:5', True)):
+        crop.choose_ratio(crop.custom_index)
+    assert window.export_settings().crop_aspect == 7 / 5 and '7:5' in crop.ratio.currentText()
+    crop.choose_ratio(crop.ratio.findText('1:1'))
+    assert window.export_settings().crop_aspect == 1 and not window.platform_checks.checks[0].warnings
+    crop.choose_ratio(crop.ratio.findText('Freehand'))
+    assert canvas.free_crop
+    crop.set_frame(0.5, 0.5, 1, 1.5)
+    assert 'square or vertical' in window.platform_checks.checks[0].warnings[0]
+    window.undo()
+    assert window.export_settings().crop_aspect == 1
+    crop.choose_ratio(0)
+    assert not canvas.free_crop
     crop.apply_layout(Layout('stack', share=0.5))
     assert canvas.composition.mode == 'stack'
     assert abs(canvas.crop_rect().width() / canvas.crop_rect().height() - 9 / 8) < 0.001
@@ -648,6 +718,8 @@ def exercise(window):
     window.trim_selection()
     window.mode.setCurrentIndex(2)
     window.limit.setValue(0.4)
+    window.set_selection(25.25, 26.75)
+    window.selection_only.click()
     output = window.state_dir / window.filename.text()
     shared = []
 
@@ -663,6 +735,7 @@ def exercise(window):
     check.start(50)
     window.export()
     assert window.runner and not window.destination.isEnabled()
+    assert window.task_duration == 1.5
     yield lambda: window.runner is None and shared
     assert shared == [output] and output.exists() and output.stat().st_size < 400000
     with patch.object(window, 'ask_restore', return_value=False) as prompt:

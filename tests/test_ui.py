@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['QT_QPA_PLATFORMTHEME'] = 'none'
 os.environ['QT_QPA_PLATFORMTHEME_QT6'] = 'none'
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -148,6 +148,111 @@ class InteractionTests(unittest.TestCase):
         dialog.overlay_button.click()
         self.assertEqual(dialog.active.region, overlay.region)
         self.assertEqual(dialog.value.mode, 'combined')
+
+    def test_window_controls(self):
+        from PySide6.QtWidgets import QPushButton, QWidget
+
+        from steam_saver.shortcuts import WindowControls
+
+        for session_name in ('niri', 'KDE'):
+            window = QWidget()
+            with patch.dict(os.environ, {'XDG_CURRENT_DESKTOP': session_name, 'NIRI_SOCKET': ''}):
+                controls = WindowControls(window)
+            buttons = {b.accessibleName(): b for b in controls.findChildren(QPushButton)}
+            self.assertEqual('Minimize' in buttons, session_name != 'niri')
+            window.show()
+            buttons['Maximize'].click()
+            self.assertTrue(window.isMaximized())
+            self.assertEqual(controls.maximize.accessibleName(), 'Restore')
+            controls.maximize.click()
+            self.assertFalse(window.isMaximized())
+            buttons['Close'].click()
+            self.assertFalse(window.isVisible())
+
+    def test_clip_checks(self):
+        from steam_saver.platforms import clip_checks
+
+        self.assertFalse(clip_checks(1080, 1080, 180, 30)[0].warnings)
+        self.assertFalse(any(c.warnings for c in clip_checks(720, 1280, 140, 30)))
+        shorts, tiktok, reels, web = clip_checks(1920, 1080, 180.001, 60, size_mb=513, bitrate=26)
+        self.assertEqual(len(shorts.warnings), 2)
+        self.assertIn('recommended', tiktok.warnings[0])
+        self.assertIn('recommendations', reels.warnings[0])
+        self.assertEqual(len(web.warnings), 4)
+        self.assertFalse(clip_checks(608, 1080, 3600, 30)[1].warnings)
+        self.assertTrue(clip_checks(720, 1280, 3601, 30)[1].warnings)
+        self.assertIn('20 minutes', clip_checks(720, 1280, 1201, 30)[2].warnings[0])
+
+    def test_download_completion_and_cancel(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        from steam_saver import runtime
+
+        def accept_setup(prompt):
+            next(b for b in prompt.buttons() if prompt.buttonRole(b) == QMessageBox.AcceptRole).click()
+
+        def download(progress, cancelled):
+            progress(45)
+            if cancel:
+                cancelled.wait(2)
+            else:
+                progress(100)
+
+        for cancel in (False, True):
+            with (
+                self.subTest(cancel=cancel),
+                patch.object(runtime, 'check_tools', side_effect=RuntimeError('Missing')),
+                patch.object(runtime, 'install_tools', side_effect=download),
+                patch.object(runtime.platform, 'machine', return_value='x86_64'),
+                patch.object(runtime.sys, 'platform', 'linux'),
+                patch.object(QMessageBox, 'exec', accept_setup),
+            ):
+                if cancel:
+                    QTimer.singleShot(0, lambda: self.app.activeModalWidget().reject())
+                self.assertEqual(runtime.ensure_tools(), not cancel)
+
+    def test_download_progress_and_eta(self):
+        from steam_saver.widgets import DownloadDialog
+
+        dialog = DownloadDialog()
+        self.assertEqual(dialog.minimumSize(), dialog.maximumSize())
+        dialog.started -= 10
+        dialog.advance(45)
+        self.assertFalse(dialog.bar.isTextVisible())
+        self.assertEqual(dialog.percent.text(), '45%')
+        self.assertIn('00:00:10', dialog.eta.text())
+        dialog.advance(90)
+        self.assertIn('Verifying', dialog.stage.text())
+        dialog.advance(100)
+        self.assertEqual(dialog.percent.text(), '100%')
+        dialog.close()
+
+    def test_freehand_draw_and_resize_after_stretch(self):
+        canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
+        canvas.resize(668, 388)
+        canvas.aspect = 4 / 3
+        canvas.crop = (0.5, 0.5, 1)
+        canvas.edit_crop = canvas.free_crop = True
+        seen = []
+        canvas.freeFrame.connect(lambda *args: seen.append(args))
+        canvas.origin = canvas.bounds().topLeft() + QPointF(20, 30)
+        canvas.initial_box = canvas.crop_rect()
+        canvas.drawing = True
+        canvas.crop_drag(QPointF(240, 120), False)
+        *canvas.crop, canvas.crop_aspect = seen[-1]
+        box = canvas.crop_rect()
+        self.assertAlmostEqual(box.width(), 240)
+        self.assertAlmostEqual(box.height(), 120)
+        self.assertAlmostEqual(box.left(), canvas.origin.x())
+        canvas.drawing = False
+        canvas.initial_box = box
+        canvas.crop_handle = (1, 0)
+        canvas.crop_drag(QPointF(-120, 0), False)
+        *canvas.crop, canvas.crop_aspect = seen[-1]
+        self.assertAlmostEqual(canvas.crop_aspect, 1)
+        self.assertAlmostEqual(canvas.crop_rect().height(), 120)
+        canvas.edit_crop = False
+        self.assertAlmostEqual(canvas.bounds().width(), canvas.bounds().height())
 
     def test_crop_resize_and_axis_lock(self):
         canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))

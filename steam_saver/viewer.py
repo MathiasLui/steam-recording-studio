@@ -17,15 +17,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .composition import draw_layout
+from .composition import draw_layout, resize
 from .edit import Layout, output_width, portrait_box, timecode
 from .timeline import draw_marker
-from .widgets import icon, tool
+from .widgets import ActionButton, icon, tool
 
 
 class Canvas(QWidget):
     cropStart = Signal()
     cropChange = Signal(float, float, float)
+    freeFrame = Signal(float, float, float, float)
     cropEnd = Signal()
     zoomChanged = Signal(float)
     splitChanged = Signal(int)
@@ -44,17 +45,20 @@ class Canvas(QWidget):
         self.composition = Layout()
         self.aspect = 0
         self.crop = None
+        self.crop_aspect = 9 / 16
+        self.free_crop = False
+        self.drawing = False
         self.edit_crop = False
         self.drag_crop = False
         self.crop_handle = (0, 0)
         self.precision = 0.1
         self.setMouseTracking(True)
         self.setMinimumSize(250, 140)
-        self.setToolTip('Wheel to zoom · Drag to pan · Double-click to fit')
+        self.setToolTip('Wheel to zoom. Drag to pan. Right-click or double-click to fit')
 
     def source(self):
         if self.crop and not self.edit_crop:
-            return QRectF(*portrait_box(self.image.width(), self.image.height(), self.crop))
+            return QRectF(0, 0, self.image.height() * self.crop_aspect, self.image.height())
         if self.aspect and not self.image.isNull():
             return QRectF(0, 0, output_width(self.image.height(), self.aspect), self.image.height())
         return QRectF(self.image.rect())
@@ -100,10 +104,14 @@ class Canvas(QWidget):
         if e.button() == Qt.LeftButton:
             self.set_zoom(1)
 
+    @property
+    def main_aspect(self):
+        return self.composition.main_aspect(self.crop_aspect)
+
     def crop_rect(self):
         dest = self.bounds()
         return QRectF(
-            *portrait_box(dest.width(), dest.height(), self.crop, self.composition.main_aspect)
+            *portrait_box(dest.width(), dest.height(), self.crop, self.main_aspect)
         ).translated(dest.topLeft())
 
     def grip(self, point):
@@ -130,6 +138,25 @@ class Canvas(QWidget):
         dest = self.bounds()
         box = self.initial_box
         sx, sy = self.crop_handle
+        if self.free_crop and (self.drawing or sx or sy):
+            if self.drawing:
+                box = QRectF(self.origin, self.origin + delta).normalized().intersected(dest)
+                if min(box.width(), box.height()) < 8:
+                    return
+            else:
+                box = resize(box, dest, self.crop_handle, delta, None)
+            ratio = box.width() / box.height()
+            output_ratio = ratio * self.composition.main_rect()[3]
+            if not 0.1 <= output_ratio <= 10:
+                return
+            center = box.center() - dest.topLeft()
+            self.freeFrame.emit(
+                center.x() / dest.width(),
+                center.y() / dest.height(),
+                box.height() / min(dest.height(), dest.width() / ratio),
+                output_ratio,
+            )
+            return
         dx, dy = delta.x(), delta.y()
         center = box.center()
         h = box.height()
@@ -146,7 +173,7 @@ class Canvas(QWidget):
             center += QPointF(dx, dy)
         else:
             # Project corner motion onto the diagonal. Edges resize around their midpoint.
-            ratio = self.composition.main_aspect
+            ratio = self.main_aspect
             change = (dx * sx * ratio + dy * sy) / (sx * sx * ratio * ratio + sy * sy)
             max_h = min(dest.height(), dest.width() / ratio)
             limit = max_h
@@ -162,10 +189,14 @@ class Canvas(QWidget):
         self.cropChange.emit(
             center.x() / dest.width(),
             center.y() / dest.height(),
-            h / min(dest.height(), dest.width() / self.composition.main_aspect),
+            h / min(dest.height(), dest.width() / self.main_aspect),
         )
 
     def mousePressEvent(self, e):
+        if e.button() == Qt.RightButton and self.origin is None:
+            self.set_zoom(1)
+            e.accept()
+            return
         if e.button() in (Qt.LeftButton, Qt.MiddleButton):
             self.origin = e.position()
             self.drag_crop = (
@@ -177,6 +208,10 @@ class Canvas(QWidget):
             if self.drag_crop:
                 self.crop_handle = self.grip(self.origin)
                 self.initial_box = self.crop_rect()
+                self.drawing = self.free_crop and (
+                    bool(e.modifiers() & Qt.AltModifier)
+                    or (not any(self.crop_handle) and not self.initial_box.contains(self.origin))
+                )
                 self.axis = None
                 self.cropStart.emit()
             self.dividing = (
@@ -188,7 +223,16 @@ class Canvas(QWidget):
     def mouseMoveEvent(self, e):
         if self.origin is None:
             sx, sy = self.grip(e.position())
-            if sx or sy:
+            if (
+                self.edit_crop
+                and self.free_crop
+                and (
+                    e.modifiers() & Qt.AltModifier
+                    or (not (sx or sy) and not self.crop_rect().contains(e.position()))
+                )
+            ):
+                self.setCursor(Qt.CrossCursor)
+            elif sx or sy:
                 self.setCursor(
                     (Qt.SizeFDiagCursor if sx == sy else Qt.SizeBDiagCursor)
                     if sx and sy
@@ -253,7 +297,7 @@ class Canvas(QWidget):
             self.draw_image(p, dest)
         if self.edit_crop and self.crop:
             frame = QRectF(
-                *portrait_box(dest.width(), dest.height(), self.crop, self.composition.main_aspect)
+                *portrait_box(dest.width(), dest.height(), self.crop, self.main_aspect)
             ).translated(dest.topLeft())
             shade = QColor(0, 0, 0, 165)
             for x, y, w, h in (
@@ -413,9 +457,10 @@ class Viewer(QWidget):
         self.canvas.zoomChanged.connect(self.sync)
         self.videoSink().videoFrameChanged.connect(self.frame)
         self.fullscreen_button = tool(
-            'fullscreen', 'Fullscreen  ·  F or F11', self.fullscreenRequested.emit
+            'fullscreen', 'Fullscreen (F or F11)', self.fullscreenRequested.emit, 'F'
         )
         self.fullscreen_button.setParent(self)
+        self.fullscreen_button.setFixedWidth(72)
         self.fullscreen_button.setFocusPolicy(Qt.NoFocus)
         self.fullscreen_button.setStyleSheet(
             'QPushButton {background:rgba(13,22,32,220);border:1px solid #547182;border-radius:5px;} QPushButton:hover {background:#206575;}'
@@ -430,7 +475,7 @@ class Viewer(QWidget):
         )
         bar = QHBoxLayout(self.navigation)
         bar.setContentsMargins(6, 0, 0, 0)
-        self.transport = tool('play', 'Play or pause', self.playRequested.emit)
+        self.transport = tool('play', 'Play or pause', self.playRequested.emit, 'Space')
         self.transport.setFocusPolicy(Qt.NoFocus)
         self.rail = SeekRail(self.navigation)
         bar.addWidget(self.transport)
@@ -448,7 +493,7 @@ class Viewer(QWidget):
         # Native video surfaces may receive the wheel before their parent widget.
         for child in self.native.findChildren(QWindow):
             child.installEventFilter(self)
-        self.native.setToolTip('Wheel to zoom · Ctrl+wheel for playback speed')
+        self.native.setToolTip('Wheel to zoom. Ctrl+wheel for playback speed')
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def videoSink(self):
@@ -462,7 +507,8 @@ class Viewer(QWidget):
         if not active:
             self.navigation.hide()
         self.fullscreen_button.setIcon(icon('exit-fullscreen' if active else 'fullscreen'))
-        title = 'Exit fullscreen  ·  Esc' if active else 'Fullscreen  ·  F or F11'
+        title = 'Exit fullscreen (Esc)' if active else 'Fullscreen (F or F11)'
+        self.fullscreen_button.set_key('Esc' if active else 'F')
         self.fullscreen_button.setToolTip(title)
         self.fullscreen_button.setAccessibleName(title)
         self.show_overlay()
@@ -583,25 +629,26 @@ class QualityDialog(QDialog):
         box.addSpacing(10)
         box.addWidget(progress)
         box.addSpacing(12)
-        cancel = QPushButton('Cancel   ·   Esc')
+        cancel = ActionButton('Cancel', key='Esc')
         cancel.clicked.connect(self.reject)
         box.addWidget(cancel)
         self.loading.setFixedWidth(420)
         self.outer.addWidget(self.loading, 0, Qt.AlignCenter)
-        self.fullscreen = QPushButton(self)
+        self.fullscreen = ActionButton('Windowed', key='F11')
+        self.fullscreen.setParent(self)
         self.fullscreen.hide()
         self.fullscreen.clicked.connect(self.toggle_fullscreen)
         for key in ('F', 'F11'):
             QShortcut(QKeySequence(key), self, activated=self.toggle_fullscreen)
-        self.fullscreen.setText('Windowed   F11')
+        self.fullscreen.setText('Windowed')
 
     def toggle_fullscreen(self):
         if self.isFullScreen():
             self.showNormal()
-            self.fullscreen.setText('Fullscreen   F11')
+            self.fullscreen.setText('Fullscreen')
         else:
             self.showFullScreen()
-            self.fullscreen.setText('Windowed   F11')
+            self.fullscreen.setText('Windowed')
 
     def ready(self, source, encoded, video, estimate=''):
         fullscreen = self.isFullScreen()
@@ -628,7 +675,7 @@ class QualityDialog(QDialog):
         self.toolbar = QWidget()
         toolbar = QHBoxLayout(self.toolbar)
         toolbar.setContentsMargins(0, 0, 0, 0)
-        instructions = QLabel('Drag the divider to compare · Wheel to zoom · Drag to pan')
+        instructions = QLabel('Drag the divider to compare. Wheel to zoom. Drag to pan')
         instructions.setWordWrap(True)
         toolbar.addWidget(instructions, 1)
         for title, action in [
@@ -667,7 +714,7 @@ class QualityDialog(QDialog):
             layout.addWidget(note)
         bottom.addWidget(self.fullscreen)
         self.fullscreen.show()
-        close = QPushButton('Close')
+        close = ActionButton('Close', key='Esc')
         close.clicked.connect(self.accept)
         bottom.addWidget(close)
         layout.addLayout(bottom)

@@ -1,12 +1,12 @@
-"""Edit portrait framing in source coordinates, independently of inspection zoom."""
+"""Edit crop framing in source coordinates, independently of inspection zoom."""
 
 import itertools
 from bisect import bisect_right
 from dataclasses import asdict
+from fractions import Fraction
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QInputDialog,
@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from .composition import MODES, LayoutDialog
-from .edit import EASING, Layout, output_width, portrait_box, timecode
-from .widgets import icon, tool
+from .edit import CROP_ASPECTS, EASING, Layout, crop_ratio, output_width, portrait_box, timecode
+from .widgets import ActionButton, Choice, icon, tool
 
 
 class CropPanel(QWidget):
@@ -33,6 +33,7 @@ class CropPanel(QWidget):
         self.draft = None
         self.draft_location = None
         canvas.cropChange.connect(self.set_frame)
+        canvas.freeFrame.connect(self.set_frame)
         window.timeline.keyPicked.connect(self.pick_key)
         window.timeline.keyMenu.connect(self.key_menu)
         window.timeline.keysMoved.connect(self.move_keys)
@@ -54,8 +55,10 @@ class CropPanel(QWidget):
         row.addWidget(self.save_preset_button)
         layout.addLayout(row)
         row = QHBoxLayout()
-        self.enabled = QCheckBox('Vertical 9:16')
-        self.enabled.setToolTip('Use a portrait canvas for the entire export')
+        self.enabled = ActionButton('Crop off', 'crop')
+        self.enabled.setCheckable(True)
+        self.enabled.setObjectName('toggle')
+        self.enabled.setToolTip('Use one crop ratio for the entire export')
         self.enabled.toggled.connect(self.toggle)
         row.addWidget(self.enabled)
         self.editing = QPushButton('Frame crop')
@@ -63,7 +66,19 @@ class CropPanel(QWidget):
         self.editing.toggled.connect(self.toggle_edit)
         row.addWidget(self.editing)
         layout.addLayout(row)
-        self.layout_button = QPushButton()
+        self.ratio = Choice()
+        self.ratio.setAccessibleName('Crop ratio for the entire export')
+        for title, aspect in CROP_ASPECTS.items():
+            self.ratio.addItem(title, aspect)
+        self.custom_index = self.ratio.count()
+        self.ratio.addItem('Custom…', 'custom')
+        self.ratio.addItem('Freehand', None)
+        self.ratio.activated.connect(self.choose_ratio)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('Export shape'))
+        row.addWidget(self.ratio, 1)
+        layout.addLayout(row)
+        self.layout_button = ActionButton('')
         self.layout_button.clicked.connect(self.open_layout)
         layout.addWidget(self.layout_button)
         self.inherit = QPushButton('Use global layout')
@@ -104,7 +119,8 @@ class CropPanel(QWidget):
         self.next = tool('right', 'Next keyframe', lambda: self.navigate(1))
         self.add_icon = icon('diamond', '#ffdb42')
         self.update_icon = icon('diamond', '#55adff')
-        self.key = QPushButton(self.add_icon, 'Add key')
+        self.key = ActionButton('Add key')
+        self.key.setIcon(self.add_icon)
         self.key.clicked.connect(self.toggle_key)
         for w in self.previous, self.key, self.next:
             row.addWidget(w)
@@ -160,12 +176,12 @@ class CropPanel(QWidget):
                 items.append((key, title, name))
         if not items:
             menu.addAction('No saved crops yet').setEnabled(False)
-            menu.addAction('Enable 9:16 and choose Save…').setEnabled(False)
+            menu.addAction('Enable cropping and choose Save…').setEnabled(False)
             return
         menu.addSeparator()
         remove = menu.addMenu('Delete preset')
         for key, title, name in items:
-            action = remove.addAction(f'{name}  ·  {title}'.replace('&', '&&'))
+            action = remove.addAction(f'{name} ({title})'.replace('&', '&&'))
             action.triggered.connect(lambda _, k=key, n=name: self.delete_preset(k, n))
 
     def save_preset(self, key):
@@ -192,9 +208,14 @@ class CropPanel(QWidget):
             != QMessageBox.Yes
         ):
             return
-        group[name] = {'frame': frame, 'layout': asdict(layout)}
+        group[name] = {
+            'frame': frame,
+            'layout': asdict(layout),
+            'crop_aspect': w.video.canvas.crop_aspect,
+            'free_crop': w.edit.free_crop,
+        }
         w.save_settings()
-        w.statusBar().showMessage(f'Saved crop preset · {name}', 3000)
+        w.statusBar().showMessage(f'Saved crop preset “{name}”', 3000)
 
     def delete_preset(self, key, name):
         if (
@@ -217,6 +238,7 @@ class CropPanel(QWidget):
             if not (0 <= x <= 1 and 0 <= y <= 1 and 0.1 <= size <= 1):
                 raise ValueError('Invalid framing')
             layout = Layout.read(data['layout'])
+            ratio = crop_ratio(data.get('crop_aspect', 9 / 16))
         except (TypeError, KeyError, ValueError, OverflowError):
             w.show_error('This crop preset could not be read.')
             return
@@ -238,6 +260,8 @@ class CropPanel(QWidget):
         with w.changing():
             self.forget_draft()
             w.edit.portrait = True
+            w.edit.crop_aspect = ratio
+            w.edit.free_crop = bool(data.get('free_crop'))
             target = clip or w.edit
             if clip:
                 clip.keys.clear()
@@ -266,7 +290,9 @@ class CropPanel(QWidget):
                 Qt.IgnoreAspectRatio,
                 Qt.SmoothTransformation,
             )
-        dialog = LayoutDialog(w, image, w.video.canvas.crop, value, w.scope.currentText())
+        dialog = LayoutDialog(
+            w, image, w.video.canvas.crop, value, w.scope.currentText(), w.video.canvas.crop_aspect
+        )
         if dialog.exec():
             self.apply_layout(dialog.value)
             if not self.draft:
@@ -308,6 +334,35 @@ class CropPanel(QWidget):
                 w.edit.portrait = value
                 self.editing.setChecked(value)
                 self.changed()
+
+    def choose_ratio(self, index):
+        w = self.window
+        if not w.edit:
+            return
+        aspect = self.ratio.itemData(index)
+        if aspect == 'custom':
+            w.player.pause()
+            value, ok = QInputDialog.getText(self, 'Custom crop', 'Width:height (for example 3:2)')
+            if not ok:
+                self.sync(w.cursor_time())
+                return
+            try:
+                width, height = (int(n) for n in value.split(':'))
+                if min(width, height) <= 0 or max(width, height) > 10000:
+                    raise ValueError
+                aspect = crop_ratio(width / height)
+            except ValueError:
+                w.show_error('Use two positive integers up to 10000, with a ratio from 1:10 to 10:1.')
+                self.sync(w.cursor_time())
+                return
+        with w.changing():
+            self.forget_draft()
+            w.edit.portrait = True
+            w.edit.free_crop = aspect is None
+            if aspect:
+                w.edit.crop_aspect = aspect
+            self.editing.setChecked(True)
+            self.changed()
 
     def toggle_edit(self, value):
         w = self.window
@@ -442,6 +497,19 @@ class CropPanel(QWidget):
         )
         with QSignalBlocker(self.enabled):
             self.enabled.setChecked(enabled)
+            self.enabled.setText('Crop on' if enabled else 'Crop off')
+        canvas.free_crop = bool(edit and edit.free_crop)
+        ratio = edit.crop_aspect if edit else 9 / 16
+        index = self.ratio.count() - 1 if canvas.free_crop else self.ratio.findData(ratio)
+        if index < 0:
+            fraction = Fraction(ratio).limit_denominator(10000)
+            self.ratio.setItemText(
+                self.custom_index, f'{fraction.numerator}:{fraction.denominator} (custom)'
+            )
+            index = self.custom_index
+        elif self.ratio.itemText(self.custom_index) != 'Custom…':
+            self.ratio.setItemText(self.custom_index, 'Custom…')
+        self.ratio.setCurrentIndex(index)
         self.save_preset_button.setEnabled(enabled)
         self.layout_button.setVisible(enabled)
         target = self.target()
@@ -456,7 +524,7 @@ class CropPanel(QWidget):
             if self.layout_button.property('mode') != layout.mode:
                 self.layout_button.setProperty('mode', layout.mode)
                 self.layout_button.setIcon(icon(layout.mode))
-                self.layout_button.setText('Layout  ·  ' + MODES[layout.mode] + '…')
+                self.layout_button.setText('Layout: ' + MODES[layout.mode] + '…')
             composition = clip.layout if clip and clip.layout else edit.layout
             if canvas.composition != composition:
                 canvas.composition = composition
@@ -473,9 +541,11 @@ class CropPanel(QWidget):
             if self.draft_location is not None and (not clip or self.draft_location != (clip.uid, t)):
                 self.forget_draft()
             if self.draft:
-                frame = self.draft[2]
+                frame, ratio = self.draft[2:]
             self.hint.setText(
-                'Drag corners or edges to resize. Shift locks movement to one axis.'
+                'Drag outside the box or Alt+drag to draw. Resize any edge to change the whole export shape.'
+                if inside and canvas.free_crop
+                else 'Drag corners or edges to resize. Shift locks movement to one axis.'
                 if inside
                 else 'Move the playhead inside this section.'
             )
@@ -500,7 +570,7 @@ class CropPanel(QWidget):
                 self.ease.setCurrentIndex(self.ease.findData(clip.curve(index)[0]))
             if clip:
                 title = w.section_title(edit.sections.index(clip))
-                info = f'{title} · {len(clip.editable_keys)} keys'
+                info = f'{title}  ({len(clip.editable_keys)} keys)'
                 if self.draft:
                     info += '\nUnsaved framing. Apply before moving away.'
                 if outgoing:
@@ -510,6 +580,9 @@ class CropPanel(QWidget):
             self.key_info.setText(info)
         else:
             self.forget_draft()
+        if canvas.crop_aspect != ratio:
+            canvas.crop_aspect = ratio
+            canvas.update()
         switch = bool(canvas.crop) != enabled
         if canvas.crop != frame or canvas.edit_crop != editing:
             canvas.crop = frame
@@ -525,27 +598,31 @@ class CropPanel(QWidget):
         w.save_timer.start()
         w.settings_changed()
 
-    def set_frame(self, x, y, size):
+    def set_frame(self, x, y, size, ratio=None):
         w = self.window
         clip, t, _ = self.context(w.cursor_time())
         if self.target() and not clip:
             return
+        ratio = ratio or w.video.canvas.crop_aspect
         width, height = w.recording.video.width, w.recording.video.height
         if w.video.canvas.aspect:
             width = output_width(height, w.video.canvas.aspect)
         size = max(0.1, min(1.0, size))
         left, top, bw, bh = portrait_box(
-            width, height, (x, y, size), w.video.canvas.composition.main_aspect
+            width, height, (x, y, size), w.video.canvas.composition.main_aspect(ratio)
         )
         frame = ((left + bw / 2) / width, (top + bh / 2) / height, size)
         if clip and (clip.keys or (not self.target() and clip.crop)):
             with w.changing():
                 self.draft_location = (clip.uid, t)
                 w.draft_touched = True
-                self.draft = (clip.uid, t, frame)
+                self.draft = (clip.uid, t, frame, ratio)
                 self.sync(w.cursor_time())
             return
         with w.changing():
+            if w.edit.crop_aspect != ratio:
+                w.edit.crop_aspect = ratio
+                w.update_estimate(w.export_settings())
             if self.target():
                 clip.crop = frame
             else:
@@ -567,11 +644,10 @@ class CropPanel(QWidget):
         if not clip:
             return
         with w.changing():
-            frame = (
-                self.draft[2]
-                if self.draft and self.draft[:2] == (clip.uid, t)
-                else clip.framing(t, w.edit.crop)
-            )
+            if self.draft and self.draft[:2] == (clip.uid, t):
+                frame, w.edit.crop_aspect = self.draft[2:]
+            else:
+                frame = clip.framing(t, w.edit.crop)
             clip.put_key(t, frame)
             self.forget_draft()
             w.timeline.key_mode = True

@@ -1,6 +1,8 @@
 """One source for window bindings and the searchable keyboard reference."""
 
-from PySide6.QtCore import Qt
+import os
+
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
@@ -15,12 +17,51 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .widgets import icon, tool
+
+
+class WindowControls(QWidget):
+    """Provide visible controls even when the compositor omits a title bar."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.target = window
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        desktop = os.environ.get('XDG_CURRENT_DESKTOP', '').lower().split(':')
+        if 'niri' not in desktop and not os.environ.get('NIRI_SOCKET'):
+            row.addWidget(tool('minimize', 'Minimize', window.showMinimized))
+        self.maximize = tool('maximize', 'Maximize', self.toggle)
+        row.addWidget(self.maximize)
+        close = tool('close', 'Close', window.close)
+        close.setStyleSheet('QPushButton#tool:hover {background:#af3947;}')
+        row.addWidget(close)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+        window.installEventFilter(self)
+
+    def toggle(self):
+        if self.target.isMaximized():
+            self.target.showNormal()
+        else:
+            self.target.showMaximized()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.WindowStateChange:
+            name = 'Restore' if obj.isMaximized() else 'Maximize'
+            self.maximize.setIcon(icon(name.lower()))
+            self.maximize.setAccessibleName(name)
+            self.maximize.setToolTip(name)
+        return False
+
 
 def register(window):
     w = window
     groups = {
         'Playback': [
             ('Play or pause', ('Space', 'K'), w.toggle_play),
+            ('Mute or unmute playback', ('M',), w.toggle_mute),
             ('Toggle fullscreen video', ('F', 'F11'), w.toggle_fullscreen),
             ('Leave fullscreen video', ('Esc',), w.leave_fullscreen),
             ('Previous frame', ('Q', ','), lambda: w.step(-1)),
@@ -38,7 +79,7 @@ def register(window):
             ('Set selection start', ('I',), lambda: w.set_boundary('start')),
             ('Set selection end', ('O',), lambda: w.set_boundary('end')),
             ('Keep only selection', ('Ctrl+K',), w.trim_selection),
-            ('Fit kept sections', ('Shift+F',), w.timeline.fit_kept),
+            ('Fit sections', ('Shift+F',), w.timeline.fit_kept),
             ('Split at playhead', ('C',), w.split_section),
             ('Rename selected section', ('F2',), w.rename_section),
             ('Extend or merge sections', ('Shift+A',), lambda: w.add_selection(extend=True)),
@@ -57,6 +98,7 @@ def register(window):
             ('Select a range of crop keys', ('Shift+click',), None),
             ('Toggle a crop key', ('Ctrl+click',), None),
             ('Edit crop easing', ('Right-click key',), None),
+            ('Draw a new freehand crop', ('Alt+drag',), None),
             ('Lock crop movement to one axis', ('Shift+drag',), None),
             ('Fine scrub or move', ('Hold Shift while dragging',), None),
             ('Change fine drag speed', ('Shift+Wheel during drag',), None),
@@ -69,7 +111,7 @@ def register(window):
             ('Pan the timeline', ('Shift+Wheel',), None),
             ('Change speed over video', ('Ctrl+Wheel',), None),
             ('Pan zoomed video', ('Drag',), None),
-            ('Fit video', ('Double-click',), None),
+            ('Fit video', ('Right-click', 'Double-click'), None),
         ],
         'Export': [
             ('Compare export quality', ('Ctrl+P',), w.preview_quality),
@@ -93,6 +135,7 @@ def register(window):
 class ShortcutDialog(QDialog):
     def __init__(self, groups, errors, parent):
         super().__init__(parent)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.setWindowTitle('Shortcuts')
         self.resize(620, min(680, self.screen().availableGeometry().height() - 80))
         self.setStyleSheet("""
@@ -105,7 +148,10 @@ class ShortcutDialog(QDialog):
         layout.setContentsMargins(18, 14, 18, 14)
         title = QLabel('Keyboard and mouse')
         title.setObjectName('title')
-        layout.addWidget(title)
+        header = QHBoxLayout()
+        header.addWidget(title, 1)
+        header.addWidget(WindowControls(self))
+        layout.addLayout(header)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText('Find an action or key…')

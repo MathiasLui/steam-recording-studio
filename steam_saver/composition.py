@@ -1,4 +1,4 @@
-"""Arrange two views of one video frame on a portrait canvas."""
+"""Arrange two views of one video frame on the export canvas."""
 
 from dataclasses import replace
 
@@ -40,10 +40,11 @@ def draw_layout(painter, dest, image, frame, layout, aspect=0):
         x, y, w, h = region
         return QRectF(x * image.width() / width, y, w * image.width() / width, h)
 
-    main = portrait_box(width, height, frame, layout.main_aspect)
+    ratio = dest.width() / dest.height()
+    main = portrait_box(width, height, frame, layout.main_aspect(ratio))
     painter.drawImage(project(dest, layout.main_rect()), image, sample(main))
     for layer in layout.layers:
-        region, extra = layer.detail(width, height)
+        region, extra = layer.detail(width, height, ratio)
         painter.drawImage(project(dest, extra), image, sample(region))
 
 
@@ -82,7 +83,7 @@ class LayoutView(QWidget):
 
     def bounds(self):
         image = self.editor.image
-        ratio = 9 / 16 if self.output else image.width() / image.height()
+        ratio = self.editor.ratio if self.output else image.width() / image.height()
         h = min(self.height() - 24, (self.width() - 24) / ratio)
         rect = QRectF(0, 0, h * ratio, h)
         rect.moveCenter(QRectF(self.rect()).center())
@@ -91,7 +92,7 @@ class LayoutView(QWidget):
     def detail_rect(self):
         rect = self.bounds()
         image = self.editor.image
-        region, extra = self.editor.active.detail(image.width(), image.height())
+        region, extra = self.editor.active.detail(image.width(), image.height(), self.editor.ratio)
         if self.output:
             return project(rect, extra)
         x, y, w, h = region
@@ -113,7 +114,9 @@ class LayoutView(QWidget):
             draw_layout(p, rect, image, frame, layout)
         else:
             p.drawImage(rect, image)
-            main = QRectF(*portrait_box(rect.width(), rect.height(), frame, layout.main_aspect))
+            main = QRectF(
+                *portrait_box(rect.width(), rect.height(), frame, layout.main_aspect(self.editor.ratio))
+            )
             main.translate(rect.topLeft())
             p.setPen(QPen(CYAN, 2))
             p.drawRect(main)
@@ -214,17 +217,18 @@ class LayoutView(QWidget):
 
 
 class LayoutDialog(QDialog):
-    def __init__(self, parent, image, frame, value, scope):
+    def __init__(self, parent, image, frame, value, scope, ratio=9 / 16):
         super().__init__(parent)
+        self.ratio = ratio
         self.image = image
         self.frame = frame
-        self.setWindowTitle('Portrait layout')
+        self.setWindowTitle('Crop layout')
         self.resize(QSize(1100, 690).boundedTo(self.screen().availableGeometry().size() - QSize(60, 90)))
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 16)
         outer.setSpacing(12)
         top = QHBoxLayout()
-        title = QLabel('Portrait layout')
+        title = QLabel('Crop layout')
         title.setObjectName('title')
         top.addWidget(title)
         target = QLabel(self.fontMetrics().elidedText(scope, Qt.ElideRight, 180))
@@ -269,7 +273,10 @@ class LayoutDialog(QDialog):
         views.setSpacing(14)
         self.source = LayoutView(self, False)
         self.output = LayoutView(self, True)
-        for view, text, stretch in [(self.source, 'SOURCE', 7), (self.output, '9:16 PREVIEW', 3)]:
+        for view, text, stretch in [
+            (self.source, 'SOURCE', 7),
+            (self.output, 'OUTPUT PREVIEW', 5 if ratio >= 1 else 3),
+        ]:
             column = QVBoxLayout()
             label = QLabel(text)
             label.setObjectName('section')

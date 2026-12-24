@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from .audio import DEFAULT_PADDING, automatic_threshold, columns, review_pauses
 from .edit import timecode
 from .session import fingerprint
-from .widgets import tool
+from .widgets import ActionButton, tool
 
 
 class PauseStrip(QWidget):
@@ -67,11 +67,9 @@ class SilenceDialog(QDialog):
         self.play_mode = None
         layout = QVBoxLayout(self)
         header = QHBoxLayout()
-        header.addWidget(
-            QLabel(f'{w.audio_tracks.currentText()}   ·   Kept footage   ·   Source speed'), 1
-        )
-        self.undo = tool('undo', 'Undo  ·  Ctrl+Z', lambda: self.history(False))
-        self.redo = tool('redo', 'Redo  ·  Ctrl+Shift+Z or Ctrl+Y', lambda: self.history(True))
+        header.addWidget(QLabel(f'{w.audio_tracks.currentText()}   Kept footage at source speed'), 1)
+        self.undo = tool('undo', 'Undo (Ctrl+Z)', lambda: self.history(False), 'Ctrl+Z')
+        self.redo = tool('redo', 'Redo (Ctrl+Shift+Z or Ctrl+Y)', lambda: self.history(True), 'Ctrl+Y')
         header.addWidget(self.undo)
         header.addWidget(self.redo)
         layout.addLayout(header)
@@ -79,7 +77,7 @@ class SilenceDialog(QDialog):
         self.mode = QComboBox()
         for title, offset in [
             ('Only clear pauses', -9),
-            ('Balanced · automatic', 0),
+            ('Balanced (automatic)', 0),
             ('Include quieter sounds', 7),
             ('Manual threshold', None),
         ]:
@@ -134,8 +132,8 @@ class SilenceDialog(QDialog):
         self.phase.setObjectName('subtitle')
         self.phase.setWordWrap(True)
         layout.addWidget(self.phase)
-        self.only = QPushButton('Play pause only')
-        self.only.setToolTip('Play only the gold interval  ·  Space')
+        self.only = ActionButton('Play pause only', key='Space')
+        self.only.setToolTip('Play only the gold interval (Space)')
         self.only.clicked.connect(lambda: self.play('only'))
         row = QHBoxLayout()
         self.listen = QPushButton('Play with context')
@@ -238,10 +236,10 @@ class SilenceDialog(QDialog):
             item.setData(Qt.UserRole, pause)
             self.results.addItem(item)
         total = sum(p.end - p.start for p in pauses)
-        self.summary.setText(f'{len(pauses)} cuts   ·   {total:.2f} s to remove')
+        self.summary.setText(f'{len(pauses)} cuts, {total:.2f} s to remove')
         if not pauses and self.padding.value():
             self.summary.setText(
-                f'No cuts   ·   Need more than {2 * self.padding.value():g} s for both sides'
+                f'No cuts, Need more than {2 * self.padding.value():g} s for both sides'
             )
         self.selected.setEnabled(False)
         self.all.setEnabled(bool(pauses))
@@ -285,7 +283,7 @@ class SilenceDialog(QDialog):
         self.strip.position = t
         self.strip.update()
         if self.play_mode == 'cut':
-            label = 'Preview cut · before' if t < p.start else 'Preview cut · after'
+            label = 'Before cut' if t < p.start else 'After cut'
         elif not self.play_mode:
             label = 'Gold marks the cut'
         elif t < p.start:

@@ -130,15 +130,10 @@ def install_tools(progress, cancelled):
 
 
 def ensure_tools():
-    from PySide6.QtCore import Qt, QThread, Signal, Slot
-    from PySide6.QtWidgets import QMessageBox, QProgressDialog
+    from PySide6.QtCore import QThread, Signal
+    from PySide6.QtWidgets import QMessageBox
 
-    class Progress(QProgressDialog):
-        @Slot(int)
-        def advance(self, percent):
-            if percent >= 90:
-                self.setLabelText('Verifying and installing…')
-            self.setValue(percent)
+    from .widgets import DownloadDialog
 
     class Download(QThread):
         progress = Signal(int)
@@ -174,18 +169,13 @@ def ensure_tools():
         if prompt.clickedButton() != get:
             return False
         cancelled = threading.Event()
-        dialog = Progress('Downloading FFmpeg and ffprobe…', 'Cancel', 0, 100)
-        dialog.setWindowTitle('Steam Recording Studio')
-        dialog.setWindowModality(Qt.ApplicationModal)
-        dialog.setMinimumWidth(400)
-        dialog.setAutoClose(False)
-        dialog.setAutoReset(False)
-        dialog.canceled.connect(cancelled.set)
+        dialog = DownloadDialog()
+        dialog.rejected.connect(cancelled.set)
         worker = Download()
         worker.progress.connect(dialog.advance)
         worker.finished.connect(dialog.accept)
         worker.start()
-        if dialog.exec() != QProgressDialog.DialogCode.Accepted:
+        if dialog.exec() != DownloadDialog.DialogCode.Accepted:
             cancelled.set()
         worker.wait()
         if cancelled.is_set():

@@ -38,9 +38,9 @@ class Tour(QWidget):
                 'Drag sections in the list to change export order. Middle-click one to zoom to it. Select a section and scroll over its speed to change playback and export.',
             ),
             (
-                (w.inspector,),
+                (w.inspector, w.export_footer),
                 'Frame and export',
-                'Open Crop for vertical clips and reusable layouts. Color adjusts the picture. In Export, choose a preset or size limit, check the destination and click Export MP4.',
+                'Open Crop to draw a frame or choose a ratio. Color adjusts the picture. Below any tab, use Selection only to limit the export to the cyan range. Hover over Platforms for clip checks.',
             ),
         ]
         self.index = 0

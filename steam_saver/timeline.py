@@ -166,7 +166,7 @@ class Timeline(QWidget):
         self.keys = [self.key_mapping.get(k, k) for k in self.original_keys]
         self.selected_keys = set(self.key_mapping.values())
         t = self.key_mapping[self.drag_key][1]
-        self.hint.emit(f'Crop key · {timecode(t, True)} · Hold Shift for fine control')
+        self.hint.emit(f'Crop key at {timecode(t, True)}. Hold Shift for fine control')
         self.preview.emit(t, round(self.x(t)))
         self.update()
 
@@ -433,7 +433,7 @@ class Timeline(QWidget):
             if key:
                 self.setCursor(Qt.OpenHandCursor)
                 self.setToolTip(
-                    f'Crop key · {timecode(key[1], True)}\nDrag to move · Shift range · Ctrl toggle · Right-click for easing'
+                    f'Crop key at {timecode(key[1], True)}\nDrag to move. Shift selects a range. Ctrl toggles a key. Right-click for easing.'
                 )
                 return
             action, _ = self.hit(x, y)
@@ -453,9 +453,9 @@ class Timeline(QWidget):
                     timecode(self.time(x), True)
                     + '\n'
                     + (
-                        'Drag to move or resize · Shift for fine control'
+                        'Drag to move or resize. Shift for fine control'
                         if action != 'seek'
-                        else 'Drag to scrub · Shift+drag to select · Wheel to zoom'
+                        else 'Drag to scrub. Shift+drag to select. Wheel to zoom'
                     )
                 )
             return
@@ -569,9 +569,7 @@ class Overview(QWidget):
         self.setMouseTracking(True)
         self.drag = None
         self.setAccessibleName('Timeline zoom and pan')
-        self.setToolTip(
-            'Drag edges to zoom · Drag the middle to pan · Right-click or double-click to fit'
-        )
+        self.setToolTip('Drag edges to zoom. Drag the middle to pan. Right-click or double-click to fit')
 
     def edges(self):
         t = self.timeline
