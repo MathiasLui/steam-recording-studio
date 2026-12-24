@@ -406,6 +406,20 @@ def exercise(window):
     )
     assert timeline.selection[1] == timeline.duration
     window.selection_changed(10, 45)
+    for shortcut, expected in [
+        (Qt.Key_I, (0, 45)),
+        (Qt.Key_O, (10, timeline.duration)),
+        (Qt.Key_A, (0, timeline.duration)),
+    ]:
+        QTest.keyClick(timeline, shortcut, Qt.ControlModifier)
+        assert timeline.selection == expected
+        window.undo()
+        assert timeline.selection == (10, 45)
+    window.in_time.setFocus()
+    QTest.keyClick(window.in_time, Qt.Key_A, Qt.ControlModifier)
+    assert window.in_time.selectedText() == window.in_time.text()
+    assert timeline.selection == (10, 45)
+    timeline.setFocus()
     QTest.keyClick(timeline, Qt.Key_K)
     assert window.player.isPlaying()
     QTest.keyClick(timeline, Qt.Key_K)

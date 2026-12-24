@@ -80,6 +80,9 @@ def register(window):
         'Editing': [
             ('Set selection start', ('I',), lambda: w.set_boundary('start')),
             ('Set selection end', ('O',), lambda: w.set_boundary('end')),
+            ('Select entire recording', ('Ctrl+A',), w.select_recording),
+            ('Set In to recording start', ('Ctrl+I',), lambda: w.select_recording('start')),
+            ('Set Out to recording end', ('Ctrl+O',), lambda: w.select_recording('end')),
             ('Keep only selection', ('Ctrl+K',), w.trim_selection),
             ('Fit sections', ('Shift+F',), w.timeline.fit_kept),
             ('Split at playhead', ('C',), w.split_section),

@@ -671,7 +671,7 @@ class MainWindow(QMainWindow):
             field.setMinimumWidth(96)
             field.editingFinished.connect(self.read_selection)
             control = button(title, lambda checked=False, edge=which: self.set_boundary(edge), key=key)
-            control.setToolTip(f'Set {which} at playhead ({key})')
+            control.setToolTip(f'Set {which} at playhead ({key}) or recording {which} (Ctrl+{key})')
             select.addWidget(control)
             select.addWidget(field)
         self.selection_length = label('', 'subtitle')
@@ -1870,6 +1870,14 @@ class MainWindow(QMainWindow):
         except ValueError as error:
             self.statusBar().showMessage(str(error))
             self.selection_changed(*self.timeline.selection)
+
+    def select_recording(self, which='both'):
+        if not self.edit:
+            return
+        a, b = self.timeline.selection
+        with self.changing():
+            self.timeline.clear_key_selection()
+            self.set_selection(0 if which != 'end' else a, self.edit.duration if which != 'start' else b)
 
     def set_boundary(self, which):
         if not self.edit:

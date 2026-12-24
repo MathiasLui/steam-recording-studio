@@ -159,6 +159,8 @@ Press **F1** to search the full list by action or key. You can leave it open bes
 | Previous or next highlight | Shift+Left / Shift+Right |
 | Change speed | [ / ], − / + or Ctrl+wheel over the video |
 | Set selection start or end | I / O |
+| Select the entire recording | Ctrl+A |
+| Set In to the recording start or Out to the recording end | Ctrl+I / Ctrl+O |
 | Keep only / add | Ctrl+K / A |
 | Delete selected keys or remove selected time | X or Delete |
 | Split at playhead / rename | C / F2 |
@@ -170,7 +172,7 @@ Press **F1** to search the full list by action or key. You can leave it open bes
 | Zoom, pan, fit the picture | Wheel, drag, right-click or double-click |
 | Compare quality or export | Ctrl+P / Ctrl+E |
 
-Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol in the timeline or fullscreen scrub bar to jump and pause. The purple camera button switches between **Screenshots off** and **Screenshots on** for the skip arrows and keyboard shortcuts. Both kinds of events stay visible. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
+Light blue pins mark Steam events. Violet cameras mark screenshots. Click either symbol in the timeline or fullscreen scrub bar to jump and pause. The purple camera button switches between **Screenshots off** and **Screenshots on** for the skip arrows and keyboard shortcuts. Both kinds of events stay visible. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
 
 Middle-click a section in the list or choose **Zoom to section** from its context menu to fit that section with a little room on either side.
 
