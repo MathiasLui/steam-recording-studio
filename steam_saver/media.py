@@ -238,7 +238,7 @@ class ExportSettings:
         clock = f'({first:.10f}+(in-1)*{self.speed / self.output_fps(record.fps):.12f})'
 
         def weight(i, t, end):
-            mode, lo, hi = self.clip.curve(i)
+            mode, lo, hi, strength = self.clip.curve(i)
             # Adjacent frame keys are a cut, including in slow motion.
             if mode == 'hold' or (end - t) * record.fps <= 1.0001:
                 return f'gte({clock},{end - 1e-7:.10f})'
@@ -246,8 +246,21 @@ class ExportSettings:
             if mode == 'linear':
                 return p
             x = f'({lo}+{hi - lo}*{p})'
-            expr = {'in': f'{x}*{x}', 'out': f'{x}*(2-{x})', 'both': f'{x}*{x}*(3-2*{x})'}[mode]
-            a, b = eased(mode, lo), eased(mode, hi)
+
+            def shape(v):
+                if mode == 'in':
+                    return f'pow({v},2)'
+                if mode == 'out':
+                    return f'({v}*(2-{v}))'
+                return f'(pow({v},2)*(3-2*{v}))'
+
+            # Mirror edit.eased before normalizing the surviving part of a cut.
+            expr = shape(x)
+            if strength < 1:
+                expr = f'({1 - strength}*{x}+{strength}*{expr})'
+            elif strength > 1:
+                expr = f'({2 - strength}*{expr}+{strength - 1}*{shape(expr)})'
+            a, b = eased(mode, lo, strength), eased(mode, hi, strength)
             return f'(({expr}-{a})/{b - a})' if b > a else p
 
         def curve(column):

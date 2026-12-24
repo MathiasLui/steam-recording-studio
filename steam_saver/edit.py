@@ -96,10 +96,11 @@ EASING = {
     'both': 'Ease in/out',
     'hold': 'Hold then jump',
 }
-LINEAR = ('linear', 0.0, 1.0)
+LINEAR = ('linear', 0.0, 1.0, 1.0)
+ADJUSTABLE = {'in', 'out', 'both'}
 
 
-def eased(mode, x):
+def _shape(mode, x):
     if mode == 'in':
         return x * x
     if mode == 'out':
@@ -111,12 +112,22 @@ def eased(mode, x):
     return x
 
 
+def eased(mode, x, strength=1.0):
+    """Blend linear, original and twice-applied easing without overshooting the frame."""
+    base = _shape(mode, x)
+    if strength == 1 or mode not in ADJUSTABLE:
+        return base
+    if strength < 1:
+        return x + strength * (base - x)
+    return base + (strength - 1) * (_shape(mode, base) - base)
+
+
 def interpolate(curve, progress):
-    mode, a, b = curve
-    low, high = eased(mode, a), eased(mode, b)
+    mode, a, b, strength = curve
+    low, high = eased(mode, a, strength), eased(mode, b, strength)
     if high == low:
         return progress
-    return (eased(mode, a + progress * (b - a)) - low) / (high - low)
+    return (eased(mode, a + progress * (b - a), strength) - low) / (high - low)
 
 
 @dataclass(frozen=True)
@@ -232,10 +243,19 @@ class Section:
     def curve(self, i):
         return self.curves[i] if 0 <= i < len(self.curves) else LINEAR
 
-    def change_curve(self, i, mode):
-        if 0 <= i < len(self.keys) - 1:
-            self.curves = [self.curve(j) for j in range(len(self.keys) - 1)]
-            self.curves[i] = (mode, 0.0, 1.0)
+    def change_curve(self, i, mode=None, strength=None):
+        if not 0 <= i < len(self.keys) - 1:
+            return
+        current, lo, hi, amount = self.curve(i)
+        if mode is not None:
+            current, lo, hi = mode, 0.0, 1.0
+        if current not in ADJUSTABLE:
+            amount = 1.0
+        elif strength is not None:
+            amount = strength
+        while len(self.curves) < len(self.keys) - 1:
+            self.curves.append(LINEAR)
+        self.curves[i] = (current, lo, hi, amount)
 
     def put_key(self, t, frame):
         from bisect import bisect_left
@@ -311,13 +331,13 @@ class Section:
                     t, u = left[0], right[0]
                     if t >= b or u <= a:
                         continue
-                    mode, lo, hi = self.curve(i)
+                    mode, lo, hi, strength = self.curve(i)
                     if mode == 'hold' and b < u:
                         result.curves.append(LINEAR)
                     else:
                         scale = (hi - lo) / (u - t)
                         result.curves.append(
-                            (mode, lo + max(0, a - t) * scale, hi - max(0, u - b) * scale)
+                            (mode, lo + max(0, a - t) * scale, hi - max(0, u - b) * scale, strength)
                         )
         return result
 
@@ -489,11 +509,20 @@ class Edit:
                 raise ValueError('Invalid key')
             if any(a[0] >= b[0] for a, b in itertools.pairwise(s.keys)):
                 raise ValueError('Duplicate crop key')
-            s.curves = [(mode, float(a), float(b)) for mode, a, b in s.curves]
-            if len(s.curves) > max(0, len(s.keys) - 1) or any(
-                mode not in EASING or not 0 <= a < b <= 1 for mode, a, b in s.curves
-            ):
+            # Older sessions stored only the mode and normalized interval.
+            curves = []
+            for curve in s.curves:
+                if len(curve) not in (3, 4):
+                    raise ValueError('Invalid easing')
+                mode, a, b = curve[:3]
+                strength = float(curve[3]) if len(curve) == 4 else 1.0
+                a, b = float(a), float(b)
+                if mode not in EASING or not 0 <= a < b <= 1 or not 0 <= strength <= 2:
+                    raise ValueError('Invalid easing')
+                curves.append((mode, a, b, strength))
+            if len(curves) > max(0, len(s.keys) - 1):
                 raise ValueError('Invalid easing')
+            s.curves = curves
             # Earlier edits could leave a lone key on the exclusive end of a cut.
             if s.keys and not s.editable_keys:
                 s.crop = s.framing(s.start, None)

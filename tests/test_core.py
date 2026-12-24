@@ -198,6 +198,31 @@ class EditTests(unittest.TestCase):
         self.assertFalse(left.keys)
         self.assertEqual(right.editable_keys, [(5, 0.25, 0.6, 0.7)])
 
+    def test_easing_strength_and_legacy_curves(self):
+        for mode in ('in', 'out', 'both'):
+            edit = Edit(10)
+            clip = edit.sections[0]
+            clip.keys = [(0, 0, 0.5, 1), (9, 1, 0.5, 1)]
+            clip.change_curve(0, mode)
+            original = clip.framing(2.25, None)[0]
+            saved = edit.to_dict()
+            saved['sections'][0]['curves'] = [[mode, 0, 1]]
+            legacy = Edit.from_dict(10, saved).sections[0]
+            self.assertEqual(legacy.framing(2.25, None)[0], original)
+            saved['sections'][0]['curves'] = [[mode, 0, 1, 2.1]]
+            with self.assertRaises(ValueError):
+                Edit.from_dict(10, saved)
+            clip.change_curve(0, strength=0)
+            self.assertEqual(clip.framing(2.25, None)[0], 0.25)
+            clip.change_curve(0, strength=0.5)
+            self.assertAlmostEqual(clip.framing(2.25, None)[0], (0.25 + original) / 2)
+            clip.change_curve(0, strength=1.8)
+            self.assertGreater(abs(clip.framing(2.25, None)[0] - 0.25), abs(original - 0.25))
+            edit.split(5)
+            copy = Edit.from_dict(10, json.loads(json.dumps(edit.to_dict())))
+            for t in (0, 2.25, 4.9, 5, 6, 8.5, 9):
+                self.assertAlmostEqual(copy.at(t).framing(t, None)[0], clip.framing(t, None)[0])
+
     def test_curves_survive_split_and_reload(self):
         for mode, expected in [
             ('linear', 0.25),
@@ -656,8 +681,8 @@ class MediaIntegrationTests(unittest.TestCase):
                 1.2, 2.4, speed=0.5, keys=[(1.2, 0.3, 0.5, 1), (2, 0.8, 0.35, 0.5), (2.4, 0.5, 0.5, 1)]
             ),
         )
-        parts[1].change_curve(0, 'both')
-        parts[1].change_curve(1, 'out')
+        parts[1].change_curve(0, 'both', 1.75)
+        parts[1].change_curve(1, 'out', 0.65)
         parts[0].layout = Layout('overlay')
         settings = ExportSettings(sections=parts, portrait=True, layout=Layout('combined'), aspect=4 / 3)
         out = self.root / 'vertical.mp4'
