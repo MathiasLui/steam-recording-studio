@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout
 
-from .widgets import icon
+from .widgets import ActionButton, icon
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,7 @@ def clip_checks(width, height, seconds, fps, *, min_fps=None, size_mb=None, bitr
     return results
 
 
-class PlatformButton(QPushButton):
+class PlatformButton(ActionButton):
     """A non-modal hover card inside the editor, including on Wayland."""
 
     def __init__(self):
@@ -104,14 +104,14 @@ class PlatformButton(QPushButton):
         self.card.setStyleSheet("""
             QFrame#platformCard {background:#182636; border:1px solid #49627c; border-radius:8px;}
             QLabel {background:transparent;}
-            QPushButton {text-align:left; background:#1e3043; border:0; padding:7px;}
+            QPushButton {background:#1e3043; border:0; padding:7px;}
             QPushButton:hover, QPushButton:focus {background:#31516a;}
         """)
         box = QVBoxLayout(self.card)
         box.setSpacing(4)
         box.addWidget(QLabel('Clip format checks'))
         for _ in self.checks:
-            row = QPushButton()
+            row = ActionButton('', left_aligned=True)
             row.installEventFilter(self)
             box.addWidget(row)
             self.rows.append(row)
@@ -129,7 +129,7 @@ class PlatformButton(QPushButton):
         if self.card is None:
             self.build_card()
         for row, item in zip(self.rows, self.checks):
-            row.setText('  ' + item.name)
+            row.setText(item.name)
             row.setIcon(
                 icon('warning' if item.warnings else 'check', '#ffbd69' if item.warnings else '#75e2b2')
             )

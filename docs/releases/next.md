@@ -17,4 +17,5 @@ Keep a match at 60 FPS, drop a replay to 24 FPS and export just the highlight. Y
 - Fixed missing Linux launcher icons after an upgrade. Look for the new layered play icon.
 - Added visible window controls on desktops that omit title bars.
 - Made mute and crop states easier to see, restored hover highlights in preset menus and aligned the upload limit with the other export fields.
+- Added consistent spacing between icons and button labels, including **Platforms** and the crop layout controls.
 - Fixed the clipped percentage in the FFmpeg download window. The progress bar now includes an estimated time remaining.

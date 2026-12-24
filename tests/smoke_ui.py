@@ -12,7 +12,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox, QPushButton
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from steam_saver.edit import Layout
@@ -23,6 +23,7 @@ from steam_saver.silence import SilenceDialog
 from steam_saver.timeline import DRAFT, OUTPUT
 from steam_saver.ui import STYLE, MainWindow
 from steam_saver.viewer import QualityDialog
+from steam_saver.widgets import ActionButton
 
 
 def generate(root):
@@ -104,6 +105,10 @@ def exercise(window):
     checks = window.platform_checks
     checks.click()
     assert checks.card.isVisible()
+    for control in window.findChildren(QPushButton):
+        if control.text() and not control.icon().isNull():
+            assert isinstance(control, ActionButton), control.text()
+            assert control.text() == control.text().strip()
     QTest.mouseMove(checks.rows[0])
     yield lambda: 'vertical' in checks.detail.text()
     checks.hide_card()

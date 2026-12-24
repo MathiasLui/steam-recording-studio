@@ -116,6 +116,17 @@ class InteractionTests(unittest.TestCase):
         self.assertAlmostEqual(t.keys[1][1], 15.95)
         QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, p + QPoint(120, 0))
 
+    def test_icon_spacing(self):
+        from steam_saver.widgets import ActionButton
+
+        button = ActionButton('Platforms', 'warning')
+        text_width = button.fontMetrics().horizontalAdvance(button.text())
+        icon_width = button.iconSize().width()
+        self.assertEqual(button.label_width(), text_width + icon_width + ActionButton.ICON_TEXT_GAP)
+        button.setText('')
+        self.assertEqual(button.label_width(), icon_width)
+        self.assertEqual(ActionButton('Platforms').label_width(), text_width)
+
     def test_portrait_detail_editor(self):
         from steam_saver.composition import LayoutDialog
         from steam_saver.edit import Layout

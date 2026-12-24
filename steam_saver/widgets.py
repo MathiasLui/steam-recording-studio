@@ -81,10 +81,14 @@ def icon(name, color='#d7e4f4'):
 
 
 class ActionButton(QPushButton):
-    """Keep the native button behavior and label, with space for an optional keycap."""
+    """Shared button layout for icons, labels and optional keyboard shortcuts."""
 
-    def __init__(self, text, symbol=None, key='', color='#d7e4f4'):
+    ICON_TEXT_GAP = 8
+    KEY_GAP = 7
+
+    def __init__(self, text, symbol=None, key='', color='#d7e4f4', *, left_aligned=False):
         super().__init__(text)
+        self.left_aligned = left_aligned
         self.key = key
         self.compact = False
         if symbol:
@@ -107,11 +111,13 @@ class ActionButton(QPushButton):
             return 0
         return max(18, QFontMetrics(self.cap_font()).horizontalAdvance(self.key) + 10)
 
+    def icon_width(self):
+        if self.icon().isNull():
+            return 0
+        return self.iconSize().width() + (self.ICON_TEXT_GAP if self.text() else 0)
+
     def label_width(self):
-        width = self.fontMetrics().horizontalAdvance(self.text())
-        if not self.icon().isNull():
-            width += self.iconSize().width() + (7 if self.text() else 0)
-        return width
+        return self.icon_width() + self.fontMetrics().horizontalAdvance(self.text())
 
     def minimumSizeHint(self):
         return QSize(
@@ -121,7 +127,7 @@ class ActionButton(QPushButton):
     def sizeHint(self):
         size = self.minimumSizeHint()
         if cap := self.cap_width():
-            size.setWidth(size.width() + cap + 9)
+            size.setWidth(size.width() + cap + self.KEY_GAP + 2)
         return size
 
     def paintEvent(self, event):
@@ -133,22 +139,25 @@ class ActionButton(QPushButton):
         painter.drawControl(QStyle.CE_PushButton, option)
         width = self.label_width()
         cap = self.cap_width()
-        if cap and self.width() >= width + cap + 14:
-            width += cap + 7
+        if cap and self.width() >= width + cap + self.KEY_GAP + 7:
+            width += cap + self.KEY_GAP
         else:
             cap = 0
         x, y = (self.width() - width) // 2, self.height() // 2
+        if self.left_aligned:
+            x = self.style().subElementRect(QStyle.SE_PushButtonContents, option, self).left()
         if not self.icon().isNull():
             side = self.iconSize().width()
             mode = QIcon.Normal if self.isEnabled() else QIcon.Disabled
             self.icon().paint(painter, QRect(x, y - side // 2, side, side), Qt.AlignCenter, mode)
-            x += side + 7
+            x += self.icon_width()
         if self.text():
             painter.setPen(self.palette().color(QPalette.ButtonText))
             length = self.fontMetrics().horizontalAdvance(self.text())
             painter.drawText(QRect(x, 0, length + 2, self.height()), Qt.AlignVCenter, self.text())
-            x += length + 7
+            x += length
         if cap:
+            x += self.KEY_GAP
             if not self.isEnabled():
                 painter.setOpacity(0.55)
             painter.setRenderHint(QPainter.Antialiasing)

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .edit import Layout, output_width, portrait_box
-from .widgets import icon
+from .widgets import ActionButton
 
 MODES = {'single': 'Single crop', 'overlay': 'Overlay', 'stack': 'Stacked', 'combined': 'Both'}
 GOLD = QColor('#ffca62')
@@ -239,7 +239,7 @@ class LayoutDialog(QDialog):
         self.modes = {}
         self.group = QButtonGroup(self)
         for mode, name in MODES.items():
-            button = QPushButton(icon(mode), name)
+            button = ActionButton(name, mode)
             button.setCheckable(True)
             button.setStyleSheet(
                 'QPushButton:checked { background:#173941; border-color:#58dbe0; color:#aff7fa; }'
@@ -256,8 +256,8 @@ class LayoutDialog(QDialog):
         layer_row = QHBoxLayout(self.layer_bar)
         layer_row.setContentsMargins(0, 0, 0, 0)
         layer_row.addWidget(QLabel('Edit region'))
-        self.panel_button = QPushButton(icon('stack'), 'Stacked panel')
-        self.overlay_button = QPushButton(icon('overlay'), 'Floating overlay')
+        self.panel_button = ActionButton('Stacked panel', 'stack')
+        self.overlay_button = ActionButton('Floating overlay', 'overlay')
         for widget in self.panel_button, self.overlay_button:
             widget.setCheckable(True)
             widget.setAutoDefault(False)
