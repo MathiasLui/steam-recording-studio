@@ -122,6 +122,7 @@ def windows(cache):
         PACKAGE, payload / 'steam_saver', ignore=shutil.ignore_patterns('__pycache__', '*.pyc')
     )
     shutil.copytree(HERE / 'notices', payload / 'notices')
+    (payload / 'studio.install').touch()
     icon(payload / 'studio.ico')
     output = DIST / f'{NAME}-windows-x64.exe'
     run(
@@ -158,6 +159,7 @@ def linux():
         HERE / 'launch.py',
     )
     payload = BUILD / 'linux' / app
+    (payload / 'studio.install').touch()
     notices = payload / 'notices'
     shutil.copytree(HERE / 'notices', notices)
     shutil.copyfile(Path(sysconfig.get_path('stdlib')) / 'LICENSE.txt', notices / 'Python.txt')

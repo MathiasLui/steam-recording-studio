@@ -29,6 +29,11 @@ DOWNLOADS = {
 
 
 def tools_dir():
+    # Both installers keep the executable in <install>/app. Source builds
+    # still use the per-user data directory, never the system Python folder.
+    app = Path(sys.executable).resolve().parent
+    if (app / 'studio.install').is_file():
+        return app.parent / 'media-tools' / '1.1.0'
     base = os.environ.get('LOCALAPPDATA') if os.name == 'nt' else os.environ.get('XDG_DATA_HOME')
     return (
         Path(base or Path.home() / '.local/share') / 'steam-recording-studio' / 'media-tools' / '1.1.0'

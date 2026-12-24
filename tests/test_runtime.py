@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import sys
 import tempfile
 import threading
@@ -43,6 +44,20 @@ class DownloadTests(unittest.TestCase):
             steps = []
             runtime.install_tools(steps.append, self.cancel)
             return check.called, steps
+
+    def test_installed_tools_follow_app_but_source_uses_user_data(self):
+        root = self.dest.parent / 'Custom Studio'
+        app = root / 'app'
+        app.mkdir(parents=True)
+        data = self.dest.parent / 'data'
+        with (
+            patch.object(sys, 'executable', str(app / 'python.exe')),
+            patch.dict(os.environ, LOCALAPPDATA=str(data), XDG_DATA_HOME=str(data)),
+        ):
+            expected = Path('media-tools/1.1.0')
+            self.assertEqual(runtime.tools_dir(), data / 'steam-recording-studio' / expected)
+            (app / 'studio.install').touch()
+            self.assertEqual(runtime.tools_dir(), root.resolve() / expected)
 
     def test_selective_extract(self):
         checked, steps = self.install()

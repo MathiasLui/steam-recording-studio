@@ -129,13 +129,15 @@ class InstallerTests(unittest.TestCase):
                 with tarfile.open(fileobj=stream, mode='w:gz') as archive:
                     archive.add(app, arcname='app')
 
-            def install(*args):
-                subprocess.run(
+            def install(*args, ok=True):
+                result = subprocess.run(
                     ['bash', script, *args],
-                    check=True,
+                    check=False,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     env=dict(os.environ, XDG_DATA_HOME=str(data)),
                 )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
 
             install()
             desktop = data / f'applications/{name}.desktop'
@@ -149,5 +151,34 @@ class InstallerTests(unittest.TestCase):
             self.assertIn(f'Icon={icon}\n', desktop.read_text())
             self.assertEqual(icon.read_bytes(), named.read_bytes())
             self.assertEqual(icon.read_bytes()[:4], b'\x89PNG')
+
+            # Simulate the old layout, which had no location record.
+            location = data / name / 'install-location'
+            location.unlink()
+            tools = Path('media-tools/1.1.0')
+            (data / name / tools).mkdir(parents=True)
+            (data / name / tools / 'ffmpeg').write_bytes(b'private')
+            custom = root / 'Other disk' / 'My studio'
+            custom.mkdir(parents=True)
+            unrelated = custom / 'notes.txt'
+            unrelated.write_text('leave me alone')
+            install('--install-dir', 'relative', ok=False)
+            install('--install-dir', str(data / name / 'app/subdir'), ok=False)
+            install('--install-dir', str(custom))
+            self.assertFalse(icon.exists())
+            self.assertFalse((data / name / tools).exists())
+            self.assertEqual(location.read_text().strip(), str(custom))
+            self.assertIn(f'Exec="{custom}/app/{name}"', desktop.read_text())
+            self.assertIn(f'Icon={custom}/app/icon.png', desktop.read_text())
+            install()
+            self.assertTrue((custom / 'app' / name).is_file())
+            self.assertEqual((custom / tools / 'ffmpeg').read_bytes(), b'private')
+            self.assertFalse(icon.exists())
+            conflict = root / 'unrelated'
+            (conflict / 'app').mkdir(parents=True)
+            install('--install-dir', str(conflict), ok=False)
+            self.assertEqual(location.read_text().strip(), str(custom))
             install('--uninstall')
-            self.assertFalse(any(path.exists() for path in (desktop, named, icon)))
+            for path in (desktop, named, location, custom / 'app', custom / tools):
+                self.assertFalse(path.exists(), path)
+            self.assertEqual(unrelated.read_text(), 'leave me alone')

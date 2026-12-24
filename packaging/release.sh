@@ -46,7 +46,7 @@ case $target in
         python3 tests/smoke_ui.py
         python3 packaging/build.py linux
         installer="dist/$base-linux-x86_64.run"
-        bash "$installer"
+        bash "$installer" </dev/null
         desktop-file-validate "$XDG_DATA_HOME/applications/steam-recording-studio.desktop"
         "$XDG_DATA_HOME/steam-recording-studio/app/steam-recording-studio" --check
         bash "$installer" --uninstall
