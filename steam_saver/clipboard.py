@@ -5,7 +5,15 @@ from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .edit import Section, timecode
-from .placement import adjacent_position, copy_item, key_position, place_section, section_position
+from .placement import (
+    KeyGroup,
+    SectionGroup,
+    adjacent_position,
+    copy_item,
+    key_position,
+    place_section,
+    section_position,
+)
 
 
 class TimelineClipboard(QObject):
@@ -26,7 +34,7 @@ class TimelineClipboard(QObject):
         QApplication.instance().removeEventFilter(self)
         self.pending = None
         t = self.timeline
-        t.copy_keys, t.copy_bounds = (), None
+        t.copy_keys, t.copy_bounds, t.copy_group = (), None, ()
         t.unsetCursor()
         t.hint.emit('')
         t.update()
@@ -37,14 +45,31 @@ class TimelineClipboard(QObject):
             return None
         if t.key_mode and not t.selected_keys:
             return None
-        return copy_item(self.window.edit, t.selected_keys, t.active)
+        return copy_item(self.window.edit, t.selected_keys, t.active, t.selected_sections)
 
-    def copy(self):
+    def copy(self, *, cut=False):
         item = self.selected()
-        if item is not None:
-            self.saved = item
-            text = 'Section copied' if isinstance(item, Section) else 'Crop keys copied'
-            self.window.statusBar().showMessage(text, 2000)
+        if item is None:
+            return
+        self.saved = item
+        w, t = self.window, self.timeline
+        if cut:
+            if isinstance(item, KeyGroup):
+                w.crop_panel.remove(t.selected_keys.copy())
+            else:
+                with w.changing():
+                    w.edit.sections = [
+                        s for i, s in enumerate(w.edit.sections) if i not in t.selected_sections
+                    ]
+                    w.focus_section(-1)
+        label = (
+            'Crop keys'
+            if isinstance(item, KeyGroup)
+            else 'Sections'
+            if isinstance(item, SectionGroup)
+            else 'Section'
+        )
+        w.statusBar().showMessage(label + (' cut' if cut else ' copied'), 2000)
 
     def locate(self, item, point=None):
         w = self.window
@@ -53,6 +78,8 @@ class TimelineClipboard(QObject):
             if point is None:
                 return adjacent_position(spaces, item)
             return section_position(spaces, item.end - item.start, point, trim=True)
+        if isinstance(item, SectionGroup):
+            return item.locate(w.edit, point)
         if not w.edit.portrait:
             return None
         clips = w.edit.sections
@@ -94,6 +121,9 @@ class TimelineClipboard(QObject):
         if isinstance(self.pending, Section):
             t.copy_bounds = location
             start = location[0]
+        elif isinstance(self.pending, SectionGroup):
+            t.copy_group = location
+            start = min(a for a, _ in location)
         else:
             _, start = location
             t.copy_keys = self.pending.times(start)
@@ -149,6 +179,11 @@ class TimelineClipboard(QObject):
                 index = place_section(w.edit, item, location)
                 w.focus_section(index)
                 t.reveal(location[0])
+            elif isinstance(item, SectionGroup):
+                rows = item.insert(w.edit, location)
+                first = min(rows, key=lambda i: w.edit.sections[i].start)
+                w.focus_section(first, rows)
+                t.reveal(w.edit.sections[first].start)
             else:
                 clip, start = location
                 keys = item.insert(clip, start)

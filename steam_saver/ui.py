@@ -31,6 +31,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QDoubleSpinBox,
     QFileDialog,
@@ -587,6 +588,7 @@ class MainWindow(QMainWindow):
         self.timeline.selectionChanged.connect(self.selection_changed)
         self.timeline.sectionSelected.connect(self.pick_section)
         self.timeline.sectionChanged.connect(self.move_section)
+        self.timeline.sectionsMoved.connect(self.move_sections)
         self.timeline.rename.connect(self.rename_section)
         self.timeline.menu.connect(self.section_menu)
         self.timeline.markerClicked.connect(self.jump_highlight)
@@ -2015,6 +2017,8 @@ class MainWindow(QMainWindow):
             self.scope.currentIndex(),
             self.timeline.selected_keys.copy(),
             self.timeline.key_anchor,
+            self.timeline.selected_sections.copy(),
+            self.timeline.section_anchor,
         )
 
     def drop_draft_steps(self):
@@ -2093,10 +2097,10 @@ class MainWindow(QMainWindow):
             self.add_button.set_key('A')
         return super().eventFilter(obj, event)
 
-    def focus_section(self, index):
+    def focus_section(self, index, rows=None, anchor=None):
         self.timeline.clear_key_selection()
         self.preview_mode = None
-        self.timeline.active = index
+        self.timeline.select_sections(index, rows, anchor)
         self.tabs.setCurrentIndex(0)
         self.update_edit()
         if index >= 0:
@@ -2220,11 +2224,13 @@ class MainWindow(QMainWindow):
         if not self.edit or self.tabs.currentIndex():
             return
         with self.changing():
-            index = row - int(row > first)
             sections = self.edit.sections
-            sections.insert(index, sections.pop(first))
+            moved = sections[first : last + 1]
+            del sections[first : last + 1]
+            index = row - len(moved) if row > first else row
+            sections[index:index] = moved
             self.edit.manual = True
-            self.timeline.active = index
+            self.timeline.select_sections(index, range(index, index + len(moved)))
             self.set_selection(*sections[index].bounds)
             self.preview_mode = None
         # The item model must finish the drop before its items are rebuilt.
@@ -2276,7 +2282,8 @@ class MainWindow(QMainWindow):
             return
         previous = self.snapshot()
         destination.append(previous)
-        self.edit, selection, self.timeline.active, scope, selected, anchor = source.pop()
+        self.edit, selection, active, scope, selected, anchor, rows, section_anchor = source.pop()
+        self.timeline.select_sections(active, rows, section_anchor)
         self.timeline.selected_keys = selected
         self.timeline.key_anchor = anchor
         self.timeline.key_mode = bool(selected) or bool(previous[4])
@@ -2294,16 +2301,37 @@ class MainWindow(QMainWindow):
     def redo(self):
         self.restore_snapshot(self.future, self.history)
 
-    def pick_section(self, index):
+    def sync_section_list(self):
+        t = self.timeline
+        if self.cuts_list.currentRow() != t.active:
+            self.cuts_list.setCurrentRow(t.active)
+        for i in range(self.cuts_list.count()):
+            self.cuts_list.item(i).setSelected(i in t.selected_sections)
+
+    def pick_section(self, index, rows=None, anchor=None):
         self.timeline.clear_key_selection()
         with self.changing():
-            self.timeline.active = index
-            self.selection_changed(*self.timeline.sections[index])
+            self.timeline.select_sections(index, rows, anchor)
+            if index >= 0:
+                self.set_selection(*self.timeline.sections[index])
             self.tabs.setCurrentIndex(0)
-            self.cuts_list.setCurrentRow(index)
+            self.sync_section_list()
             if self.scope.currentIndex() > 0:
                 self.scope.setCurrentIndex(index + 1)
             self.timeline.update()
+
+    def move_sections(self, moves):
+        with self.changing():
+            clips = self.edit.sections
+            for index, bounds in moves.items():
+                clips[index] = clips[index].piece(*bounds, move=True)
+            selected = {clips[i].uid for i in moves}
+            active = clips[self.timeline.active]
+            anchor = clips[self.timeline.section_anchor]
+            if not self.edit.manual:
+                clips.sort(key=lambda s: s.start)
+            rows = {i for i, clip in enumerate(clips) if clip.uid in selected}
+            self.focus_section(clips.index(active), rows, clips.index(anchor))
 
     def move_section(self, index, a, b):
         with self.changing():
@@ -2322,6 +2350,9 @@ class MainWindow(QMainWindow):
             return
         excluded = self.tabs.currentIndex()
         sections = self.edit.excluded() if excluded else self.edit.kept()
+        self.cuts_list.setSelectionMode(
+            QAbstractItemView.SingleSelection if excluded else QAbstractItemView.ExtendedSelection
+        )
         self.cuts_list.setDragDropMode(QListWidget.NoDragDrop if excluded else QListWidget.InternalMove)
         for i, (a, b) in enumerate(sections):
             item = QListWidgetItem(
@@ -2342,7 +2373,7 @@ class MainWindow(QMainWindow):
             item.setToolTip(f'{timecode(a, True)} — {timecode(b, True)}\nMiddle click to zoom')
             self.cuts_list.addItem(item)
         if not excluded:
-            self.cuts_list.setCurrentRow(self.timeline.active)
+            self.sync_section_list()
         self.section_actions()
 
     def section_actions(self):
@@ -2399,7 +2430,13 @@ class MainWindow(QMainWindow):
     def pick_list(self, item):
         a, b = item.data(Qt.UserRole)
         if not self.tabs.currentIndex():
-            self.pick_section(self.cuts_list.currentRow())
+            rows = {idx.row() for idx in self.cuts_list.selectedIndexes()}
+            index = self.cuts_list.row(item)
+            active = index if index in rows else min(rows, default=-1)
+            anchor = self.timeline.section_anchor if self.timeline.section_anchor in rows else active
+            self.pick_section(active, rows, anchor)
+            if index not in rows:
+                return
         else:
             self.timeline.active = -1
             self.selection_changed(a, b)

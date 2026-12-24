@@ -4,6 +4,53 @@ from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import dataclass
 
+from .edit import Section
+
+
+def allowed_offsets(low, high, blocked):
+    """Subtract open collision intervals. Touching edges are legal, even in an exact fit."""
+    cursor = low
+    result = []
+    for a, b in sorted(blocked):
+        if b <= cursor or a >= high:
+            continue
+        if a >= cursor - 1e-9:
+            result.append((cursor, max(cursor, a)))
+        cursor = max(cursor, b)
+        if cursor > high + 1e-9:
+            break
+    if cursor <= high + 1e-9:
+        result.append((min(cursor, high), high))
+    return result
+
+
+def closest_offset(ranges, desired):
+    candidates = (max(low, min(high, desired)) for low, high in ranges)
+    return min(candidates, key=lambda x: (abs(x - desired), abs(x)), default=None)
+
+
+def section_offsets(moving, stationary, duration):
+    """All translations that keep the full shape of a section group intact."""
+    low = -min(a for a, _ in moving)
+    high = duration - max(b for _, b in moving)
+    blocked = ((left - b, right - a) for a, b in moving for left, right in stationary)
+    return allowed_offsets(low, high, blocked)
+
+
+def shifted_bounds(moving, stationary, duration, delta):
+    # Snap roundoff at shared edges so sessions never contain overlapping sections.
+    edges = sorted({0, duration, *(v for bounds in stationary for v in bounds)})
+
+    def shift(value):
+        target = value + delta
+        i = bisect_left(edges, target)
+        for edge in edges[max(0, i - 1) : i + 1]:
+            if abs(edge - target) < 1e-9:
+                return edge
+        return target
+
+    return [(shift(a), shift(b)) for a, b in moving]
+
 
 def section_position(spaces, length, point, *, trim=False):
     """Choose a legal start nearest the requested start. Only copies may shrink."""
@@ -46,6 +93,34 @@ def place_section(edit, source, bounds):
 
 
 @dataclass(frozen=True)
+class SectionGroup:
+    clips: tuple[Section, ...]
+
+    def locate(self, edit, point):
+        moving = [s.bounds for s in self.clips]
+        first = min(a for a, _ in moving)
+        if point is None:
+            point = max(b for _, b in moving)
+        stationary = edit.kept()
+        offsets = section_offsets(moving, stationary, edit.duration)
+        delta = closest_offset(offsets, point - first)
+        if delta is not None:
+            return shifted_bounds(moving, stationary, edit.duration, delta)
+
+    def insert(self, edit, bounds):
+        copies = [s.piece(a, b, move=True, fork=True) for s, (a, b) in zip(self.clips, bounds)]
+        sources = {s.uid for s in self.clips}
+        index = max(
+            (i + 1 for i, s in enumerate(edit.sections) if s.uid in sources), default=len(edit.sections)
+        )
+        edit.sections[index:index] = copies
+        if not edit.manual:
+            edit.sections.sort(key=lambda s: s.start)
+        ids = {s.uid for s in copies}
+        return {i for i, s in enumerate(edit.sections) if s.uid in ids}
+
+
+@dataclass(frozen=True)
 class KeyGroup:
     keys: tuple
 
@@ -68,7 +143,7 @@ class KeyGroup:
         return [(clip.uid, t) for t in times]
 
 
-def copy_item(edit, selected, active):
+def copy_item(edit, selected, active, rows=()):
     if selected:
         keys = sorted(
             (key[0], key[1:], clip.curve(i))
@@ -77,6 +152,8 @@ def copy_item(edit, selected, active):
             if (clip.uid, key[0]) in selected
         )
         return KeyGroup(tuple(keys)) if keys else None
+    if len(rows) > 1:
+        return SectionGroup(tuple(deepcopy(edit.sections[i]) for i in sorted(rows)))
     if 0 <= active < len(edit.sections):
         return deepcopy(edit.sections[active])
 

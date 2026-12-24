@@ -178,7 +178,9 @@ class InteractionTests(unittest.TestCase):
         )
         self.assertAlmostEqual(t.keys[1][1], 12.2)
         QTest.mouseMove(t, p + QPoint(120, 0))
-        self.assertAlmostEqual(t.keys[1][1], 15.95)
+        self.assertEqual(t.keys[1][1], 16)
+        self.assertAlmostEqual(t.keys[2][1], 19.95)
+        self.assertEqual(t.selected_keys, {t.keys[2]})
         QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, p + QPoint(120, 0))
 
     def test_icon_spacing(self):
@@ -531,6 +533,59 @@ class InteractionTests(unittest.TestCase):
         canvas.crop_drag(QPointF(26, 11), True)
         self.assertAlmostEqual(seen[-1][1], canvas.crop[1])
         self.assertGreater(seen[-1][0], canvas.crop[0])
+
+    def test_multi_section_selection_moves_in_source_order(self):
+        from steam_saver.edit import Section
+
+        t = self.timeline
+        t.sections = [(40, 45), (10, 15), (20, 25), (65, 75)]
+        clips = [Section(a, b, keys=[(a + 1, 0.3, 0.5, 1)]) for a, b in t.sections]
+        t.set_keys(clips)
+        moved = []
+        t.sectionsMoved.connect(moved.append)
+
+        def at(time):
+            return QPoint(round(t.x(time)), OUTPUT + 6)
+
+        QTest.mouseClick(t, Qt.LeftButton, Qt.NoModifier, at(12))
+        QTest.mouseClick(t, Qt.LeftButton, Qt.ShiftModifier, at(42))
+        self.assertEqual(t.selected_sections, {0, 1, 2})
+        QTest.mouseClick(t, Qt.LeftButton, Qt.ControlModifier, at(22))
+        self.assertEqual(t.selected_sections, {0, 1})
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, at(12))
+        QTest.mouseMove(t, at(21))
+        self.assertEqual(t.sections[1], (15, 20))
+        self.assertEqual(t.sections[0], (45, 50))
+        QTest.mouseMove(t, at(29))
+        self.assertEqual(t.sections, [(57, 62), (27, 32), (20, 25), (65, 75)])
+        self.assertEqual([time for _, time in t.keys], [21, 28, 58, 66])
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, at(29))
+        self.assertEqual(moved, [{0: (57, 62), 1: (27, 32)}])
+
+    def test_keys_cross_and_redraw_links_without_collisions(self):
+        from steam_saver.edit import Section
+
+        t = self.timeline
+        t.frame = 0.1
+        a, b = (0.25, 0.5, 1), (0.75, 0.5, 1)
+        clip = Section(10, 20, keys=[(11, *a), (13, *b), (15, *a), (18, *b)])
+        clip.change_curve(0, 'in', 1.5)
+        clip.change_curve(1, 'out', 0.8)
+        t.set_keys([clip])
+        t.keysMoved.connect(lambda mapping, _: clip.move_keys(mapping))
+
+        def at(time):
+            return QPoint(round(t.x(time)), OUTPUT + 23)
+
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, at(11))
+        QTest.mouseMove(t, at(13))
+        self.assertEqual(len(set(t.keys)), 4)
+        QTest.mouseMove(t, at(14))
+        self.assertEqual(t.key_links, [(t.keys[1], t.keys[2])])
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, at(14))
+        self.assertEqual(clip.keys, [(13, *b), (14, *a), (15, *a), (18, *b)])
+        self.assertEqual(clip.curve(0), ('out', 0, 1, 0.8))
+        self.assertEqual(clip.curve(1), ('in', 0, 1, 1.5))
 
     def test_move_output_and_scrub_are_independent(self):
         t = self.timeline

@@ -9,9 +9,9 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygon
 from PySide6.QtWidgets import QWidget
 
 from .audio import columns
-from .edit import gaps, timecode
+from .edit import timecode
 from .handles import ResizeDrag
-from .placement import section_position
+from .placement import allowed_offsets, closest_offset, section_offsets, shifted_bounds
 
 CYAN = '#61dce7'
 GREEN = '#70e0b2'
@@ -98,7 +98,8 @@ class Timeline(QWidget):
     hint = Signal(str)
     selectionChanged = Signal(float, float)
     sectionChanged = Signal(int, float, float)
-    sectionSelected = Signal(int)
+    sectionSelected = Signal(int, object, int)
+    sectionsMoved = Signal(object)
     viewChanged = Signal()
     preview = Signal(float, int)
     previewEnded = Signal()
@@ -117,8 +118,10 @@ class Timeline(QWidget):
         self.keys = []
         self.key_clips = []
         self.key_links = []
+        self.key_frames = {}
         self.key_draft = None
         self.copy_bounds = None
+        self.copy_group = ()
         self.copy_keys = ()
         self.selected_keys = set()
         self.key_anchor = None
@@ -133,6 +136,39 @@ class Timeline(QWidget):
         self.drag = None
         self.frame = 1 / 60
         self.precision = 1.0
+
+    @property
+    def active(self):
+        return self._active
+
+    @active.setter
+    def active(self, index):
+        self.select_sections(index)
+
+    def select_sections(self, index, rows=None, anchor=None):
+        self._active = index
+        self.section_anchor = index if anchor is None else anchor
+        self.selected_sections = set(rows) if rows is not None else ({index} if index >= 0 else set())
+
+    def pick_sections(self, index, modifiers):
+        rows = self.selected_sections.copy()
+        anchor = self.section_anchor
+        self.collapse_click = False
+        if modifiers & Qt.ShiftModifier and 0 <= anchor < len(self.sections):
+            order = sorted(range(len(self.sections)), key=self.sections.__getitem__)
+            left, right = sorted((order.index(anchor), order.index(index)))
+            rows = set(order[left : right + 1])
+        elif modifiers & Qt.ControlModifier:
+            rows.symmetric_difference_update([index])
+            if index not in rows:
+                index = min(rows, default=-1)
+            anchor = index
+        elif index in rows and len(rows) > 1:
+            self.collapse_click = True
+        else:
+            rows, anchor = {index}, index
+        self.select_sections(index, rows, anchor)
+        self.sectionSelected.emit(index, rows, anchor)
 
     @property
     def span(self):
@@ -160,19 +196,21 @@ class Timeline(QWidget):
 
     def set_keys(self, sections):
         self.key_clips = [(s.uid, s.start, s.end) for s in sections]
-        self.keys = sorted(
-            ((s.uid, k[0]) for s in sections for k in s.editable_keys), key=lambda item: item[1]
-        )
-        self.key_links = [
-            ((s.uid, a[0]), (s.uid, b[0]))
-            for s in sections
-            for a, b in pairwise(s.editable_keys)
-            if all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a[1:], b[1:]))
-        ]
+        self.key_frames = {(s.uid, k[0]): k[1:] for s in sections for k in s.editable_keys}
+        self.display_keys(self.key_frames)
         self.selected_keys.intersection_update(self.keys)
         if self.key_anchor not in self.keys:
             self.key_anchor = None
         self.update()
+
+    def display_keys(self, frames):
+        self.keys = sorted(frames, key=lambda item: item[1])
+        self.key_links = [
+            (a, b)
+            for a, b in pairwise(self.keys)
+            if a[0] == b[0]
+            and all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(frames[a], frames[b]))
+        ]
 
     def clear_key_selection(self):
         self.key_mode = False
@@ -196,36 +234,30 @@ class Timeline(QWidget):
         self.drag_key = key
         self.moving_keys = selected
         self.original_keys = self.keys.copy()
-        self.original_links = self.key_links
         self.key_shift = 0
         self.delta = 0
         self.drag_started = False
-        self.low = -self.duration
-        self.high = self.duration
-        # The same delta moves every selected key, preserving order and easing.
         bounds = {uid: (start, end) for uid, start, end in self.key_clips}
-        last = {}
-        for item in self.keys:
-            uid, t = item
-            start, end = bounds[uid]
-            previous = last.get(uid)
-            if item in selected:
-                left = start if not previous else previous[1] + self.frame
-                if previous not in selected:
-                    self.low = max(self.low, min(0, left - t))
-                self.high = min(self.high, max(0, end - self.frame - t))
-            elif previous in selected:
-                self.high = min(self.high, max(0, t - self.frame - previous[1]))
-            last[uid] = item
+        low = max(bounds[uid][0] - t for uid, t in selected)
+        high = min(bounds[uid][1] - self.frame - t for uid, t in selected)
+        fixed = set(self.keys) - selected
+        blocked = (
+            (other - t - self.frame, other - t + self.frame)
+            for uid, t in selected
+            for owner, other in fixed
+            if owner == uid
+        )
+        self.key_offsets = allowed_offsets(min(0, low), max(0, high), blocked)
 
     def preview_keys(self, mapping):
-        # A missing entry stays in place. None marks a key trimmed from the preview.
-        self.keys = [new for key in self.original_keys if (new := mapping.get(key, key))]
-        self.key_links = [
-            (a, b)
-            for left, right in self.original_links
-            if (a := mapping.get(left, left)) and (b := mapping.get(right, right))
-        ]
+        # Recompute neighbors while crossing a key, including any newly matching framing.
+        self.display_keys(
+            {
+                new: self.key_frames[key]
+                for key in self.original_keys
+                if (new := mapping.get(key, key)) is not None
+            }
+        )
 
     def move_keys(self, x, dt):
         self.delta += dt
@@ -237,7 +269,8 @@ class Timeline(QWidget):
             self.key_anchor = self.drag_key
             self.editStarted.emit()
             self.setCursor(Qt.ClosedHandCursor)
-        self.key_shift = max(self.low, min(self.high, round(self.delta / self.frame) * self.frame))
+        desired = round(self.delta / self.frame) * self.frame
+        self.key_shift = (closest_offset(self.key_offsets, desired) or 0) if desired else 0
         self.key_mapping = {key: (key[0], key[1] + self.key_shift) for key in self.moving_keys}
         self.preview_keys(self.key_mapping)
         self.selected_keys = set(self.key_mapping.values())
@@ -344,8 +377,10 @@ class Timeline(QWidget):
             x = self.x(a)
             size = max(2, self.x(b) - x)
             rect = QRectF(x, OUTPUT, size, HEIGHT)
-            p.fillRect(rect, QColor('#267963' if i == self.active else '#1c574e'))
+            p.fillRect(rect, QColor('#267963' if i in self.selected_sections else '#1c574e'))
             p.fillRect(QRectF(x, OUTPUT, size, 2), QColor(GREEN))
+            if i in self.selected_sections:
+                p.fillRect(QRectF(x, OUTPUT + HEIGHT - 2, size, 2), QColor(GREEN))
             p.fillRect(QRectF(x, OUTPUT, 1, HEIGHT), QColor('#0d141e'))
             if size > 40:
                 p.setPen(QColor('#cef6e7'))
@@ -399,13 +434,12 @@ class Timeline(QWidget):
                     )
                 )
 
-        if self.copy_bounds or self.copy_keys:
+        if self.copy_bounds or self.copy_keys or self.copy_group:
             self.paint_copy(p)
 
     def paint_copy(self, p):
         p.setClipRect(QRectF(18, OUTPUT - 1, self.width() - 36, HEIGHT + 2))
-        if self.copy_bounds:
-            a, b = self.copy_bounds
+        for a, b in [self.copy_bounds] if self.copy_bounds else self.copy_group:
             rect = QRectF(self.x(a), OUTPUT + 1, max(2, self.x(b) - self.x(a)), HEIGHT - 2)
             p.fillRect(rect, QColor(39, 158, 127, 175))
             p.setPen(QPen(QColor('#afffdd'), 1.5, Qt.DashLine))
@@ -512,6 +546,7 @@ class Timeline(QWidget):
         if (
             button == Qt.LeftButton
             and event.modifiers() & Qt.ShiftModifier
+            and index < 0
             and action not in ('start', 'end')
             and not (47 <= y <= 71 and abs(x - self.x(self.position)) <= 8)
         ):
@@ -533,11 +568,23 @@ class Timeline(QWidget):
                 self.low = max((y for x, y in self.sections if y <= a), default=0)
                 self.high = min((x for x, y in self.sections if x >= b), default=self.duration)
                 if action == 'move':
-                    others = self.sections[:index] + self.sections[index + 1 :]
-                    self.move_spaces = list(gaps(others, 0, self.duration))
-                self.sectionSelected.emit(index)
+                    self.pick_sections(index, event.modifiers())
+                    if index not in self.selected_sections:
+                        self.drag = None
+                        self.previewEnded.emit()
+                        self.update()
+                        return
+                    self.moving_sections = {i: self.sections[i] for i in self.selected_sections}
+                    self.stationary = [
+                        s for i, s in enumerate(self.sections) if i not in self.moving_sections
+                    ]
+                    self.move_offsets = section_offsets(
+                        self.moving_sections.values(), self.stationary, self.duration
+                    )
+                else:
+                    self.active = index
+                    self.sectionSelected.emit(index, {index}, index)
                 self.original_keys = self.keys.copy()
-                self.original_links = self.key_links
             self.setCursor(Qt.ClosedHandCursor)
             self.show_preview()
         elif button == Qt.LeftButton:
@@ -570,7 +617,7 @@ class Timeline(QWidget):
                     f'Crop key at {timecode(key[1], True)}\nDrag to move. Shift selects a range. Ctrl toggles a key. Press T or right-click for easing.'
                 )
                 return
-            action, _ = self.hit(x, y)
+            action, index = self.hit(x, y)
             marker = self.marker_at(x, y)
             self.setCursor(
                 Qt.PointingHandCursor
@@ -587,7 +634,9 @@ class Timeline(QWidget):
                     timecode(self.time(x), True)
                     + '\n'
                     + (
-                        'Drag to move or resize. Alt resizes from the center. Shift for fine control'
+                        'Shift-click selects a range. Ctrl-click toggles a section. Drag to move the group.'
+                        if index >= 0 and action == 'move'
+                        else 'Drag to move or resize. Alt resizes from the center. Shift for fine control'
                         if action != 'seek'
                         else 'Drag to scrub. Ctrl snaps to section edges. Shift+drag to select. Wheel to zoom'
                     )
@@ -630,7 +679,14 @@ class Timeline(QWidget):
             )
         elif self.drag == 'move':
             if self.index >= 0:
-                a, b = section_position(self.move_spaces, b - a, a + delta) or self.original
+                delta = closest_offset(self.move_offsets, delta) or 0
+                bounds = shifted_bounds(
+                    self.moving_sections.values(), self.stationary, self.duration, delta
+                )
+                for i, span in zip(self.moving_sections, bounds):
+                    self.sections[i] = span
+                a, b = self.sections[self.index]
+                self.collapse_click = False
             else:
                 delta = max(self.low - a, min(self.high - b, delta))
                 a, b = max(self.low, a + delta), min(self.high, b + delta)
@@ -641,15 +697,23 @@ class Timeline(QWidget):
         self.working = a, b
         if self.index >= 0:
             self.sections[self.index] = self.working
-            if self.index < len(self.key_clips):
-                uid = self.key_clips[self.index][0]
-                delta = a - self.original[0] if self.drag == 'move' else 0
+            if self.drag == 'move':
+                offsets = {
+                    self.key_clips[i][0]: self.sections[i][0] - original[0]
+                    for i, original in self.moving_sections.items()
+                    if i < len(self.key_clips)
+                }
                 self.preview_keys(
                     {
-                        (owner, t): (owner, t + delta) if self.drag == 'move' or a <= t < b else None
-                        for owner, t in self.original_keys
-                        if owner == uid
+                        (uid, t): (uid, t + offsets[uid])
+                        for uid, t in self.original_keys
+                        if uid in offsets
                     }
+                )
+            elif self.index < len(self.key_clips):
+                uid = self.key_clips[self.index][0]
+                self.preview_keys(
+                    {key: None for key in self.original_keys if key[0] == uid and not a <= key[1] < b}
                 )
             self.viewChanged.emit()
         self.selectionChanged.emit(a, b)
@@ -670,6 +734,12 @@ class Timeline(QWidget):
         if self.drag == 'key':
             if self.drag_started and self.key_shift:
                 self.keysMoved.emit(self.key_mapping, self.drag_key)
+        elif self.drag == 'move' and self.index >= 0 and len(self.moving_sections) > 1:
+            if self.original != self.working:
+                self.sectionsMoved.emit({i: self.sections[i] for i in self.moving_sections})
+            elif self.collapse_click:
+                self.active = self.index
+                self.sectionSelected.emit(self.index, {self.index}, self.index)
         elif (
             self.drag not in ('select', 'seek', 'pan')
             and self.index >= 0

@@ -13,6 +13,18 @@ from steam_saver.placement import (
 
 
 class PlacementTests(unittest.TestCase):
+    def test_group_fits_between_fixed_sections_and_can_be_pasted_after_cut(self):
+        edit = Edit(30)
+        edit.sections = [Section(a, b) for a, b in [(0, 5), (10, 15), (20, 25)]]
+        group = copy_item(edit, set(), 0, {0, 1})
+        self.assertEqual(group.locate(edit, 7), [(5, 10), (15, 20)])
+        edit.sections = edit.sections[2:]
+        positions = group.locate(edit, 12)
+        self.assertEqual(positions, [(15, 20), (25, 30)])
+        rows = group.insert(edit, positions)
+        self.assertEqual(rows, {0, 2})
+        self.assertEqual(edit.kept(), [(15, 20), (20, 25), (25, 30)])
+
     def test_duplicate_prefers_right_then_left_and_never_overlaps(self):
         edit = Edit(20, 6, 12)
         original = edit.sections[0]

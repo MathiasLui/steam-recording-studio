@@ -421,7 +421,7 @@ class CropPanel(QWidget):
         w.timeline.key_mode = True
         w.timeline.active = i
         w.tabs.setCurrentIndex(0)
-        w.cuts_list.setCurrentRow(i)
+        w.sync_section_list()
         w.scope.setCurrentIndex(i + 1)
         w.inspector.setCurrentIndex(1)
         w.jump_highlight(key[1])
@@ -434,10 +434,10 @@ class CropPanel(QWidget):
         w = self.window
         with w.changing():
             self.forget_draft()
+            owners = {uid for uid, _ in mapping}
             for clip in w.edit.sections:
-                clip.keys = [
-                    (mapping.get((clip.uid, k[0]), (clip.uid, k[0]))[1], *k[1:]) for k in clip.keys
-                ]
+                if clip.uid in owners:
+                    clip.move_keys(mapping)
             w.timeline.key_anchor = mapping[anchor]
             w.timeline.selected_keys = set(mapping.values())
             w.jump_highlight(mapping[anchor][1])

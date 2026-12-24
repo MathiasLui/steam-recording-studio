@@ -269,6 +269,16 @@ class Section:
                 self.curves.insert(min(i, len(self.curves)), LINEAR)
             self.keys.insert(i, (t, *frame))
 
+    def move_keys(self, mapping):
+        # The outgoing curve belongs to its left key, even when keys cross.
+        moved = []
+        for i, (t, *frame) in enumerate(self.keys):
+            new_time = mapping.get((self.uid, t), (self.uid, t))[1]
+            moved.append(((new_time, *frame), self.curve(i)))
+        moved.sort(key=lambda pair: pair[0][0])
+        self.keys = [key for key, _ in moved]
+        self.curves = [curve for _, curve in moved[:-1]]
+
     def remove_key(self, i):
         key = self.keys.pop(i)
         if not self.editable_keys:

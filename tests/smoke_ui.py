@@ -455,6 +455,28 @@ def exercise(window):
     QTest.mouseClick(timeline, Qt.LeftButton, pos=at_time(60))
     assert window.edit.kept() == [(10, 45), ghost] and timeline.active == 1
     assert window.edit.sections[1].colors == {'Gamma': 115}
+    original = window.edit.kept()
+    QTest.mouseClick(timeline, Qt.LeftButton, Qt.ShiftModifier, at_time(20))
+    assert timeline.selected_sections == {0, 1}
+    assert len(window.cuts_list.selectedItems()) == 2
+    QTest.mousePress(timeline, Qt.LeftButton, pos=at_time(20))
+    QTest.mouseMove(timeline, at_time(27))
+    QTest.mouseRelease(timeline, Qt.LeftButton, pos=at_time(27))
+    shifts = [s.start - old[0] for s, old in zip(window.edit.sections, original)]
+    assert abs(shifts[0] - 7) < 0.3 and abs(shifts[0] - shifts[1]) < 1e-8
+    window.undo()
+    assert window.edit.kept() == original and timeline.selected_sections == {0, 1}
+    QTest.keyClick(timeline, Qt.Key_X, Qt.ControlModifier)
+    assert window.edit.kept() == []
+    QCursor.setPos(timeline.mapToGlobal(at_time(20)))
+    QTest.keyClick(timeline, Qt.Key_V, Qt.ControlModifier)
+    assert len(window.edit.sections) == 2 and timeline.selected_sections == {0, 1}
+    assert abs(window.edit.sections[0].start - 20) < 0.3
+    window.undo()
+    window.undo()
+    assert window.edit.kept() == original and timeline.selected_sections == {0, 1}
+    window.undo()  # Shift-click changed the active selection.
+    assert window.edit.kept() == original and timeline.selected_sections == {1}
     window.undo()
     assert window.edit.kept() == [(10, 45)] and timeline.active == 0
     QTest.keyClick(timeline, Qt.Key_C, Qt.ControlModifier)
@@ -689,6 +711,26 @@ def exercise(window):
         assert isinstance(menu, MotionMenu), menu
         QTest.keyClick(menu, number)
 
+    click_key(0)
+    original_keys = window.edit.sections[0].keys.copy()
+    QTest.keyClick(timeline, Qt.Key_X, Qt.ControlModifier)
+    assert len(timeline.keys) == 1
+    QCursor.setPos(timeline.mapToGlobal(at_time(24)))
+    QTest.keyClick(timeline, Qt.Key_V, Qt.ControlModifier)
+    reordered = window.edit.sections[0].keys
+    assert reordered[0] == original_keys[1] and reordered[1][1:] == original_keys[0][1:]
+    window.undo()
+    window.undo()
+    assert window.edit.sections[0].keys == original_keys
+    start = QPoint(round(timeline.x(20)), OUTPUT + 23)
+    end = QPoint(round(timeline.x(24)), OUTPUT + 23)
+    QTest.mousePress(timeline, Qt.LeftButton, pos=start)
+    QTest.mouseMove(timeline, end)
+    QTest.mouseRelease(timeline, Qt.LeftButton, pos=end)
+    reordered = window.edit.sections[0].keys
+    assert reordered[0] == original_keys[1] and reordered[1][1:] == original_keys[0][1:]
+    window.undo()
+    assert window.edit.sections[0].keys == original_keys
     click_key(0)
     QTest.keyClick(timeline, Qt.Key_D, Qt.ControlModifier)
     assert timeline.copy_keys and len(timeline.keys) == 2
