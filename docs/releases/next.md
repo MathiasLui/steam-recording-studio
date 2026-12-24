@@ -1,19 +1,30 @@
 <!-- Release v0.6.0 -->
 
-Keep a match at 60 FPS, drop a replay to 24 FPS and export just the highlight. You can now do all three without changing the speed of the footage or losing the rest of your edit.
+Move several highlights together, fine-tune the camera motion and export just the part you want to share.
 
 ## Features
 
-- **Choose a frame rate.** Pick a preset or type a value in **Export → Project FPS**. Select a kept section and use **Section FPS** to give it a lower rate. Preview the result as you play, including in slow motion and fullscreen. Undo and redo work for both settings.
-- **Snap to cuts.** Hold **Ctrl** while scrubbing to snap to nearby section edges, including in fullscreen. **Ctrl+Left** and **Ctrl+Right** pause at the previous or next edge.
-- **Select the full recording.** Press **Ctrl+A**, or use **Ctrl+I** to extend only the start and **Ctrl+O** to extend only the end.
-- **Duplicate sections and crop keys.** Press **Ctrl+D**, then click to place the copy or right-click to cancel. **Ctrl+C** and **Ctrl+V** paste directly at the nearest open spot. Drag sections past their neighbors to move them into another gap.
-- **Resize from the center.** Hold **Alt** while dragging a handle on the timeline zoom bar, a selection, a section or a crop box. Release **Alt** mid-drag to switch back instantly.
-- **Shape the motion between crop keys.** Select either end of a move or several keys together. Press **T** and choose **1–5** for an easing mode. Adjust **Strength** and watch the curves change. A yellow line links identical neighboring keys. Light blue pins now mark Steam events.
-- **Crop to any shape.** Draw a freehand frame, choose a preset or type a custom ratio. Preview and export respect the game’s stretch settings.
-- **Export a selection.** Turn on **Selection only** to export the kept footage inside the cyan range. Excluded gaps stay out. The export controls stay visible across **Export**, **Crop** and **Color**.
-- **Replace a previous export.** Enter the same filename and confirm **Replace**. Canceling or failing the export leaves the old MP4 intact.
-- **Check a clip before sharing.** Hover over **Platforms**, then a destination, for guidance on YouTube Shorts, TikTok, Instagram Reels and X. Checks use the selected footage, its frame rates, crop and duration after speed changes.
+### Timeline editing
+
+- **Move sections together.** Shift-click to select a range or Ctrl-click to toggle individual sections. Drag the group past other sections while keeping its spacing, duration and crop keys.
+- **Cut, copy and paste.** Select sections or crop keys, press **Ctrl+X** or **Ctrl+C**, then point at the timeline and press **Ctrl+V**. To preview a duplicate, press **Ctrl+D**. Click to place it or right-click to cancel.
+- **Zoom at the pointer.** Scroll over the timeline or the slim zoom bar above it. Scrolling outside the visible range moves the view there first.
+- **Resize from the center.** Hold **Alt** while dragging a zoom, selection, section or crop handle. Release it mid-drag to return to one-sided resizing.
+- **Snap to cuts.** Hold **Ctrl** while scrubbing, including in fullscreen. **Ctrl+Left** and **Ctrl+Right** jump to the previous or next section edge.
+- **Select the full recording.** Press **Ctrl+A**, or extend just the start with **Ctrl+I** or the end with **Ctrl+O**.
+
+### Crop and motion
+
+- **Frame any shape.** Open **Crop → Edit mode** to draw a freehand crop, use a preset or enter a custom ratio. Preview and export respect stretch settings.
+- **Reorder keyframes.** Drag a diamond past another to change the order. Yellow lines connect identical neighboring crops. Light blue pins mark Steam events.
+- **Adjust easing from either end.** Select one or more keys, press **T** and choose a mode with **1–5**. Set **Strength** and watch the curves change on the graph.
+
+### Playback, export and sharing
+
+- **Choose a frame rate.** Pick a preset or type a value in **Export → Project FPS**. Use **Section FPS** for a lower rate on an individual section. Preview changes in regular playback, slow motion and fullscreen. Both settings support undo and redo.
+- **Export a selection.** Turn on **Selection only** to export kept footage inside the cyan range. The export controls stay visible across **Export**, **Crop** and **Color**.
+- **Replace a previous export.** Enter the same filename and confirm **Replace**. The original stays in place until the new MP4 passes validation.
+- **Check a clip before sharing.** Hover over **Platforms**, then a destination, to check YouTube Shorts, TikTok, Instagram Reels and X. Checks use the exported duration, frame rates and crop.
 - **Set up sharing in advance.** Manage Discord and Fluxer webhooks in **Settings** before exporting.
 - **Keep shortcuts handy.** Leave **Shortcuts** open beside the editor. Press **M** to mute playback and right-click a zoomed picture to fit it. Playback controls are centered and selection actions sit together beneath the timeline.
 

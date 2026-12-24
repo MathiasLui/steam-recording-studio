@@ -25,13 +25,13 @@ The recording starts fully kept. Press **C** inside a green section to split it 
 - Select a kept section and use the speed and audio menus below the list. Scroll over either speed control to adjust it. **Keep pitch**, **Shift pitch** and **Mute** apply to that section. At 0.5×, ten seconds take twenty seconds in the export. Regular playback follows each section’s speed, frame rate and audio settings. The speed under the player is a temporary override until the next section. Click the checkmark beside the speed to apply it to the section under the playhead. **Play edit** starts with the saved speeds. Pitch changes in live playback depend on Qt support.
 - **Undo** and **Redo** cover range edits, names, order, framing, section speed and silence cuts.
 
-### Move or copy on the timeline
+### Move, copy or cut on the timeline
 
-Drag a green section past a neighbor to move it to the other side. The section keeps its duration and skips gaps that are too small.
+**Shift-click** to select a range of green sections or **Ctrl-click** to toggle individual sections. This also works in **Kept**. Drag any selected section on the timeline to move the group. Durations, gaps and crop keys move together. Drag past a neighbor to move to the other side when there’s room.
 
-- **Ctrl+D** previews a duplicate of the selected section or crop keys. Move the pointer along the timeline and click to place the copy. Right-click or press **Esc** to cancel.
-- **Ctrl+C** copies the selection within this recording. Point at the timeline and press **Ctrl+V** to paste immediately at the nearest available position.
-- A section duplicate starts in the gap immediately to the right, or to the left if the right is blocked. If neither side has room, use copy and paste to target another gap. A copy shortens to fit a smaller gap. It applies the original’s settings and crop animation to the footage at the new location.
+- **Ctrl+D** previews a duplicate of the selected sections or crop keys. Move the pointer along the timeline and click to place the copy. Right-click or press **Esc** to cancel.
+- **Ctrl+C** copies selected sections or keys. **Ctrl+X** cuts them. Point at the timeline and press **Ctrl+V** to paste immediately at the nearest available position in this recording. You can undo the paste and the cut separately.
+- A single section duplicate starts in the gap immediately to the right, or to the left if the right is blocked. If neither side has room, use copy and paste to target another gap. A single copy shortens to fit a smaller gap. Groups need space for all their sections. Each copy applies the original’s settings and crop animation to the footage at the new location.
 - Keyframe copies keep their framing, relative timing and outgoing easing. The editor finds free frames inside a kept section and leaves existing keys in place.
 
 ### Review silence
@@ -146,7 +146,7 @@ Choose the recording or section to change, then pick a name from **Crop presets*
 
 1. Place the playhead in a kept section, frame the first shot and click **Add key** beside the yellow diamond. Even with **Entire recording** selected, animation keys belong to the section under the playhead.
 2. Move to another frame, adjust the crop and click **Add key** again. At an existing key, edits stay in preview until you click **Update key** beside the blue diamond. Undo and redo work on individual drags. Once you update the key, a single undo restores its previous framing. Moving away or ending framing discards an unapplied change.
-3. Click a yellow diamond to revisit a key. **Q** and **E** step onto its exact time. Drag to retime it, holding Shift for finer control. A yellow line joins neighboring keys with identical framing. Keys stay inside their section and move with it.
+3. Click a yellow diamond to revisit a key. **Q** and **E** step onto its exact time. Drag past another diamond to change the order. The framing and outgoing easing move with the key. Hold Shift for finer control. A yellow line joins neighboring keys with identical framing. Keys stay inside their section and move with it.
 4. Shift-click to select a range or Ctrl-click to toggle individual keys. Drag a selected key to move the group. X or Delete removes selected keys. The minus button removes the key at the playhead.
 5. Press **T** to open the easing menu at the pointer or right-click a diamond. Choose **1** Linear, **2** Ease in, **3** Ease out, **4** Ease in/out or **5** Hold then jump. The number keys work while the menu is open.
 6. Click **Exit edit mode** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
@@ -174,8 +174,9 @@ Press **F1** to search the full list by action or key. You can leave it open bes
 | Snap to nearby section edges while scrubbing | Hold Ctrl and drag |
 | Previous or next highlight | Shift+Left / Shift+Right |
 | Change speed | [ / ], − / + or Ctrl+wheel over the video |
-| Duplicate a section or selected keys | Ctrl+D, then click to place or right-click to cancel |
-| Copy or paste at the timeline pointer | Ctrl+C / Ctrl+V |
+| Select a range of keys or sections / toggle one | Shift+click / Ctrl+click |
+| Duplicate selected sections or keys | Ctrl+D, then click to place or right-click to cancel |
+| Cut / copy / paste at the timeline pointer | Ctrl+X / Ctrl+C / Ctrl+V |
 | Choose crop easing, then pick a mode | T, then 1–5 |
 | Set selection start or end | I / O |
 | Select the entire recording | Ctrl+A |
@@ -199,7 +200,7 @@ Hold **Ctrl** while dragging the playhead in the editor or fullscreen to snap to
 
 Hold **Alt** while dragging a handle on the selection, a section, a crop box or the timeline zoom bar. Both sides move equally until one reaches a boundary. Release **Alt** before the mouse button to return to a one-sided resize at the current pointer position.
 
-The slim bar above the ruler shows which part of the recording is visible. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
+The slim bar above the ruler shows which part of the recording is visible. Scroll over it to zoom around the pointer. Point outside the visible range to move the view there as you zoom. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
 
 ## Storage and troubleshooting
 

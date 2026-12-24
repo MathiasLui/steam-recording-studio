@@ -75,6 +75,7 @@ Keep gameplay in the main view and show a close-up of a map, timer or player in 
 
 | I want to… | Where to start |
 | --- | --- |
+| Move several sections together | [Select, move and paste on the timeline](docs/guide.md#move-copy-or-cut-on-the-timeline) |
 | Follow a player across the frame | [Animate the crop with keyframes](docs/guide.md#animate-a-crop) |
 | Save a layout for the next recording | [Reuse a crop](docs/guide.md#reuse-a-crop) |
 | Trim pauses without cutting speech | [Review silence with surrounding audio](docs/guide.md#review-silence) |
