@@ -39,11 +39,18 @@ jobs:
       - name: Build and verify Linux installer
         run: |
           python packaging/build.py linux
-          bash dist/*.run
+          bash dist/*.run </dev/null
+          root="$RUNNER_TEMP/Custom Studio"
+          bash dist/*.run --install-dir "$root"
+          bash dist/*.run </dev/null
           desktop-file-validate "$HOME/.local/share/applications/steam-recording-studio.desktop"
-          "$HOME/.local/share/steam-recording-studio/app/steam-recording-studio" --check
+          grep -F "$root/app/steam-recording-studio" "$HOME/.local/share/applications/steam-recording-studio.desktop"
+          test ! -e "$HOME/.local/share/steam-recording-studio/app"
+          test -x "$root/media-tools/1.1.0/ffmpeg"
+          PATH=/nonexistent "$root/app/steam-recording-studio" --check
           bash dist/*.run --uninstall
-          test ! -d "$HOME/.local/share/steam-recording-studio/app"
+          test ! -e "$root"
+          test ! -e "$HOME/.local/share/applications/steam-recording-studio.desktop"
       - name: Build Windows installer
         run: python packaging/build.py windows
       - name: Generate checksums
@@ -83,8 +90,28 @@ jobs:
           if ($setup.ExitCode -or !(Test-Path $shortcut)) { throw 'Installation failed' }
           & $python -m steam_saver --version
           & $python -c "from steam_saver.runtime import install_tools; import threading; install_tools(lambda n: None, threading.Event())"
+          # Recreate the v0.6.0 layout and upgrade to a different directory.
+          $legacy = "$env:LOCALAPPDATA\steam-recording-studio"
+          New-Item -ItemType Directory -Force $legacy | Out-Null
+          Move-Item "$root\media-tools" $legacy
+          Remove-Item "$root\app\studio.install"
+          $old = $root
+          $root = "$env:RUNNER_TEMP\Custom Studio"
+          $python = "$root\app\python.exe"
+          $move = Start-Process $installer -ArgumentList "/S /D=$root" -Wait -PassThru
+          if ($move.ExitCode -or (Test-Path "$old\app") -or (Test-Path "$legacy\media-tools")) {
+            throw 'Upgrade from the previous layout failed'
+          }
+          $upgrade = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+          if ($upgrade.ExitCode -or $link.TargetPath -ne "$root\app\pythonw.exe" -or (Test-Path "$old\app")) {
+            throw 'Upgrade did not reuse the selected directory'
+          }
           & $python -m steam_saver --check
           $tools = & $python -c "from steam_saver.runtime import tools_dir; print(tools_dir())"
+          if ($tools -ne "$root\media-tools\1.1.0" -or !(Test-Path "$tools\ffmpeg.exe")) {
+            throw 'Private media tools not found at the custom installation path'
+          }
           $env:PATH = "$tools;$env:PATH"
           $env:QT_QPA_PLATFORM = 'offscreen'
           & $python -m unittest discover -s tests -v
