@@ -21,11 +21,20 @@
   &nbsp; | &nbsp; <a href="docs/guide.md#shortcuts">Shortcuts</a>
 </p>
 
-[![Steam Recording Studio editing a Make Way recording with two kept sections, a waveform and Discord export settings](docs/images/editor.png)](docs/images/editor.png)
+[![Steam Recording Studio editing a Make Way recording with four kept sections, a waveform and Discord export settings](docs/images/editor.png)](docs/images/editor.png)
 
 Open Steam’s background recordings directly. Keep the good moments, cut quiet stretches and rearrange clips without changing the original files. Editing and MP4 export work offline. Posting a finished clip to Discord or Fluxer is optional.
 
-> **Using an older installer?** The screenshots and guide show the [source build](#run-from-source). See [release notes](https://github.com/MathiasLui/steam-recording-studio/releases) for what’s in each installer and [upcoming changes](docs/releases/next.md) for work in progress.
+See the [release notes](https://github.com/MathiasLui/steam-recording-studio/releases) for what changed in each version and [upcoming changes](docs/releases/next.md) for work in progress.
+
+## Table of contents
+
+- [Install](#install)
+- [Make your first clip](#make-your-first-clip)
+- [Frame the action](#frame-the-action)
+- [Run from source](#run-from-source)
+- [Development](#development)
+- [Build and release](#build-and-release)
 
 ## Install
 
