@@ -17,6 +17,10 @@ from .discovery import Recording
 from .edit import Layout, Section, eased, output_width, portrait_box, sections_duration
 from .runtime import executable, subprocess_flags, tool_environment
 
+# A whole frame below this rate can add more than 83 ms to a short clip.
+# Use finer timestamps and trim the final packet for these exports.
+PARTIAL_FRAME_FPS = 12
+
 
 class MediaError(RuntimeError):
     pass
@@ -186,6 +190,16 @@ class ExportSettings:
     crop: tuple = (0.5, 0.5, 1.0)
 
     layout: Layout = field(default_factory=Layout)
+    fps: float | None = None
+
+    def output_fps(self, source_fps):
+        project = self.fps or source_fps
+        return self.clip.output_fps(project) if self.clip else project
+
+    def fps_range(self, source_fps):
+        project = self.fps or source_fps
+        rates = [section.output_fps(project) for section in self.sections] or [project]
+        return min(rates), max(rates)
 
     @property
     def composition(self):
@@ -221,7 +235,7 @@ class ExportSettings:
 
         # perspective counts input frames from 1. Convert to source time after retiming.
         first = math.ceil(start * record.fps - 1e-5) / record.fps
-        clock = f'({first:.10f}+(in-1)*{self.speed / record.fps:.12f})'
+        clock = f'({first:.10f}+(in-1)*{self.speed / self.output_fps(record.fps):.12f})'
 
         def weight(i, t, end):
             mode, lo, hi = self.clip.curve(i)
@@ -358,7 +372,10 @@ class ExportSettings:
             else 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
         )
         filters = [f'trim={trim}', 'settb=AVTB', f'setpts=(PTS-STARTPTS)/{self.speed}']
-        filters.append(f'fps={record.fps:.8f}')
+        fps = self.output_fps(record.fps)
+        # Sample at the start of each output interval, even for very short cuts.
+        rounding = ':round=up' if fps < record.fps else ''
+        filters.append(f'fps={fps:.8f}{rounding}')
         if self.aspect:
             h = int(height or source_height) // 2 * 2
             scale = f'scale={output_width(h, self.aspect)}:{h}:flags=lanczos'
@@ -376,6 +393,8 @@ class ExportSettings:
                 filters.append(self.composite_filter(record, framing, w, h))
                 scale = ''
         filters.extend([self.color_filter(), scale, 'setsar=1'])
+        if fps < PARTIAL_FRAME_FPS:
+            filters.append('settb=AVTB')
         args.extend(['-vf', ','.join(filter(None, filters))])
         return args
 
@@ -472,6 +491,15 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
     duration /= settings.speed
     args.extend(['-filter_threads', '3', '-t', f'{duration:.6f}', '-map', '0:v:0'])
     args.extend(settings.video_args(playlist.recording, start, trim))
+    low, high = settings.fps_range(playlist.recording.fps)
+    slow = settings.output_fps(playlist.recording.fps) < PARTIAL_FRAME_FPS
+    if low != high or slow:
+        # Stream-copy concatenation needs identical MP4 time bases. Avoid
+        # reordering delays that differ across the two sides of a rate change.
+        args.extend(['-bf', '0'])
+    if slow:
+        # Keep the last partial frame instead of rounding a cut to whole seconds at 1 fps.
+        args.extend(['-enc_time_base:v', '1:1000000', '-fps_mode:v', 'passthrough'])
 
     def report(pass_number, ratio):
         title = f'Pass {pass_number} of 2' if settings.limit_mb else 'Encoding'
@@ -506,6 +534,10 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
                 settings.audio_filter(trim),
             ]
         )
+    if low != high or slow:
+        args.extend(['-video_track_timescale', '1000000'])
+    if slow:
+        args.extend(['-bsf:v', f"setts=duration='min(DURATION,round({duration:.6f}/TB)-PTS)'"])
     args.extend(['-map_metadata', '-1', '-movflags', '+faststart', target])
     runner.run(args, duration, lambda r: report(2, r))
 
@@ -528,11 +560,11 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
             local,
             lambda ratio, offset=done, length=length: progress(0.95 * (offset + ratio * length) / total),
         )
-        parts.append(part)
+        parts.append((part, length))
         done += length
         runner.written = done
     if len(parts) == 1:
-        return parts[0]
+        return parts[0][0]
 
     def joining(ratio):
         runner.stage('Joining sections', ratio)
@@ -540,7 +572,11 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
 
     final = temp / 'complete.mp4'
     listing = temp / 'concat.txt'
-    listing.write_text(''.join(f"file '{p.name}'\n" for p in parts), encoding='utf-8')
+    # Anchor each cut to its requested duration instead of accumulating
+    # a rounded video frame or AAC padding at each join.
+    listing.write_text(
+        ''.join(f"file '{p.name}'\nduration {length:.9f}\n" for p, length in parts), encoding='utf-8'
+    )
     runner.run(
         [
             '-f',
@@ -648,7 +684,7 @@ def quality_sample(runner, playlist, position, settings, directory):
     duration = min(3 * settings.speed, upper - start)
     target = directory / 'quality-sample.mp4'
     encode_range(runner, playlist, start, duration, target, settings)
-    fps = playlist.recording.fps
+    fps = settings.output_fps(playlist.recording.fps)
     offset = min(
         max(0, position - start) / settings.speed, max(0, duration / settings.speed - 1.6 / fps)
     )

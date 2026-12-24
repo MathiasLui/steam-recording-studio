@@ -28,6 +28,15 @@ def crop_ratio(value):
     return ratio
 
 
+def frame_rate(value):
+    """None inherits the source or project rate."""
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not 1 <= value <= 240:
+        raise ValueError('Enter an FPS value from 1 to 240.')
+    return float(value)
+
+
 def sections_duration(sections):
     return sum((s.end - s.start) / s.speed for s in sections)
 
@@ -209,6 +218,10 @@ class Section:
     # Each outgoing interval keeps its portion of the easing curve through a cut.
     curves: list = field(default_factory=list)
     layout: Layout | None = None
+    fps: float | None = None
+
+    def output_fps(self, project):
+        return min(project, self.fps) if self.fps else project
 
     @property
     def editable_keys(self):
@@ -250,7 +263,16 @@ class Section:
         return self.start, self.end
 
     def settings(self):
-        return self.colors, self.speed, self.sound, self.crop, self.keys, self.curves, self.layout
+        return (
+            self.colors,
+            self.speed,
+            self.sound,
+            self.crop,
+            self.keys,
+            self.curves,
+            self.layout,
+            self.fps,
+        )
 
     def framing(self, t, default):
         if not self.keys:
@@ -306,6 +328,7 @@ class Edit:
     sections: list[Section]
     adjustments: dict
     manual: bool
+    fps: float | None
     portrait: bool  # Legacy session flag for cropping at any ratio.
     crop_aspect: float
     free_crop: bool
@@ -316,6 +339,7 @@ class Edit:
         self.duration = duration
         self.sections = [Section(a, b) for a, b in gaps(cuts, start, duration if end is None else end)]
         self.manual = False
+        self.fps = None
         self.adjustments = DEFAULTS.copy()
         self.portrait = False
         self.crop_aspect = 9 / 16
@@ -329,6 +353,7 @@ class Edit:
         return (
             len(self.sections) == 1
             and self.sections[0] == Section(0, self.duration, uid=self.sections[0].uid)
+            and self.fps is None
             and self.adjustments == DEFAULTS
             and not self.portrait
             and self.crop == (0.5, 0.5, 1.0)
@@ -408,6 +433,7 @@ class Edit:
             'duration': self.duration,
             'sections': [asdict(s) for s in self.sections],
             'manual': self.manual,
+            'fps': self.fps,
             'adjustments': self.adjustments,
             'portrait': self.portrait,
             'crop_aspect': self.crop_aspect,
@@ -436,6 +462,7 @@ class Edit:
             return x, y, size
 
         edit.manual = bool(saved.get('manual'))
+        edit.fps = frame_rate(saved.get('fps'))
         edit.portrait = bool(saved.get('portrait'))
         edit.crop_aspect = crop_ratio(saved.get('crop_aspect', 9 / 16))
         edit.free_crop = bool(saved.get('free_crop'))
@@ -444,6 +471,7 @@ class Edit:
         edit.sections = []
         for data in saved['sections']:
             s = Section(**data)
+            s.fps = frame_rate(s.fps)
             if not (
                 0 <= s.start < s.end <= duration + 0.001
                 and 0.1 <= s.speed <= 8

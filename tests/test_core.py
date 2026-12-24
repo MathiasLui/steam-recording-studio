@@ -65,6 +65,23 @@ class PauseTests(unittest.TestCase):
 
 
 class EditTests(unittest.TestCase):
+    def test_frame_rate_sessions(self):
+        edit = Edit(10)
+        self.assertTrue(edit.pristine)
+        edit.fps = 59.94
+        self.assertFalse(edit.pristine)
+        edit.sections[0].fps = 24
+        edit.split(5)
+        restored = Edit.from_dict(10, edit.to_dict())
+        self.assertEqual(edit, restored)
+        self.assertEqual([s.fps for s in restored.export_sections((3, 6))], [24, 24])
+        restored.sections[0].fps = None
+        self.assertNotEqual(restored.sections[0].settings(), restored.sections[1].settings())
+        self.assertEqual(restored.sections[1].output_fps(15), 15)
+        for value in (0, -2, 241, float('nan'), True, '30'):
+            with self.assertRaises(ValueError):
+                Edit.from_dict(10, dict(edit.to_dict(), fps=value))
+
     def test_crop_shape_sessions(self):
         edit = Edit(10)
         edit.portrait = True
@@ -651,6 +668,44 @@ class MediaIntegrationTests(unittest.TestCase):
         for path in out, original, encoded, sample:
             video = ffprobe(['-show_entries', 'stream=width,height', str(path)])['streams'][0]
             self.assertEqual((video['width'], video['height']), (102, 180))
+
+    def test_custom_fractional_rate(self):
+        source = self.playlist(self.recording(), 'fractional')
+        out = self.root / 'fractional.mp4'
+        export_video(Runner(), source, [(0, 2)], out, ExportSettings(fps=29.97))
+        stream = ffprobe(['-show_entries', 'stream=avg_frame_rate,nb_frames', str(out)])['streams'][0]
+        self.assertEqual(stream['avg_frame_rate'], '2997/100')
+        self.assertEqual(int(stream['nb_frames']), 60)
+
+    def test_partial_frame_at_low_rate(self):
+        source = self.playlist(self.recording(), 'low-fps')
+        out = self.root / 'one-fps.mp4'
+        export_video(Runner(), source, [(0, 0.2), (1, 2.3)], out, ExportSettings(fps=1))
+        info = ffprobe(['-show_entries', 'stream=duration,nb_frames', str(out)])
+        self.assertEqual(int(info['streams'][0]['nb_frames']), 3)
+        for stream in info['streams']:
+            self.assertAlmostEqual(float(stream['duration']), 1.5, delta=0.05)
+
+    def test_mixed_fps_and_sample(self):
+        source = self.playlist(self.recording(), 'mixed-fps')
+        parts = (Section(0, 1), Section(1, 1.5, speed=0.5, fps=10), Section(2, 3))
+        settings = ExportSettings(sections=parts, fps=30, limit_mb=0.5)
+        self.assertEqual(settings.fps_range(20), (10, 30))
+        out = self.root / 'mixed-fps.mp4'
+        export_video(Runner(), source, [s.bounds for s in parts], out, settings)
+        info = ffprobe(['-show_entries', 'stream=duration', str(out)])
+        for stream in info['streams']:
+            self.assertAlmostEqual(float(stream['duration']), 3, delta=0.07)
+        packets = ffprobe(['-select_streams', 'v', '-show_entries', 'packet=pts_time', str(out)])
+        pts = [float(p['pts_time']) for p in packets['packets']]
+        self.assertEqual(len(pts), 70)
+        for index, fps in [(2, 30), (31, 10), (44, 30)]:
+            self.assertAlmostEqual(pts[index + 1] - pts[index], 1 / fps, places=5)
+        _, _, sample = quality_sample(
+            Runner(), source, 1.1, settings.budget(3, True, 3), self.root / 'fps-sample'
+        )
+        stream = ffprobe(['-show_entries', 'stream=avg_frame_rate', str(sample)])['streams'][0]
+        self.assertEqual(stream['avg_frame_rate'], '10/1')
 
     def test_retimed_sections(self):
         source = self.playlist(self.recording(), 'retime')
