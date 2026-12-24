@@ -85,6 +85,8 @@ def register(window):
             ('Set Out to recording end', ('Ctrl+O',), lambda: w.select_recording('end')),
             ('Keep only selection', ('Ctrl+K',), w.trim_selection),
             ('Fit sections', ('Shift+F',), w.timeline.fit_kept),
+            ('Choose keyframe easing', ('T',), w.crop_panel.motion_shortcut),
+            ('Pick a mode in the easing menu', ('1–5',), None),
             ('Split at playhead', ('C',), w.split_section),
             ('Rename selected section', ('F2',), w.rename_section),
             ('Extend or merge sections', ('Shift+A',), lambda: w.add_selection(extend=True)),

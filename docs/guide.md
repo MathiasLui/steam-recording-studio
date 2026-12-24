@@ -137,9 +137,16 @@ Choose the recording or section to change, then pick a name from **Crop presets*
 
 1. Place the playhead in a kept section, frame the first shot and click **Add key** beside the yellow diamond. Even with **Entire recording** selected, animation keys belong to the section under the playhead.
 2. Move to another frame, adjust the crop and click **Add key** again. At an existing key, edits stay in preview until you click **Update key** beside the blue diamond. Undo and redo work on individual drags. Once you update the key, a single undo restores its previous framing. Moving away or ending framing discards an unapplied change.
-3. Click a yellow diamond in the green track to revisit a key. Drag it to change the timing. Hold Shift while dragging for finer control. Keys stay inside their section and move with it. The motion menu applies from that key to the next. Choose linear motion, ease in, ease out, ease in/out or hold until the next key. Adjacent frames always jump directly.
-4. Shift-click to select a range of keys or Ctrl-click to toggle individual keys. Right-click a diamond to change motion only between selected neighbors or remove selected keys. Drag a selected key to move the group. X or Delete removes selected keys. The minus button removes the key at the playhead.
-5. Click **Done framing** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
+3. Click a yellow diamond to revisit a key. Drag to retime it, holding Shift for finer control. A yellow line joins neighboring keys with identical framing. Keys stay inside their section and move with it.
+4. Shift-click to select a range or Ctrl-click to toggle individual keys. Drag a selected key to move the group. X or Delete removes selected keys. The minus button removes the key at the playhead.
+5. Press **T** to open the easing menu at the pointer or right-click a diamond. Choose **1** Linear, **2** Ease in, **3** Ease out, **4** Ease in/out or **5** Hold then jump. The number keys work while the menu is open.
+6. Click **Done framing** to see the result. **Use global crop** removes the selected section's crop path. Undo restores it. A split, trim or silence cut preserves the remaining camera movement. At a split, the section on the right owns the editable key. The left section retains the interpolation needed for its final frames.
+
+#### Adjust motion between keys
+
+For a move from A to B, select A and choose **After**, or select B and choose **Before**. These edit the same transition. **Both** affects motion arriving at and leaving a key. Selecting adjacent keys defaults to **Between**, which changes only transitions with both endpoints selected. No transition crosses a section cut.
+
+The graph shows time from left to right and progress from bottom to top. Steeper parts move faster. When the selection has different curves, the graph overlays them. Drag **Strength** to adjust the selected eased transitions together. **0%** moves at constant speed, **100%** uses the standard curve and **200%** exaggerates it. Linear and Hold ignore strength. Keys on consecutive frames jump directly. One undo reverses a whole slider drag.
 
 **Compare export quality** opens fullscreen and encodes a temporary sample near the playhead. Drag the divider to compare frames, or play the encoded sample. Press **F** or **F11** to switch between fullscreen and windowed mode. **Esc** cancels preparation or closes the comparison. Zoom and pan affect only the view.
 
@@ -158,6 +165,7 @@ Press **F1** to search the full list by action or key. You can leave it open bes
 | Snap to nearby section edges while scrubbing | Hold Ctrl and drag |
 | Previous or next highlight | Shift+Left / Shift+Right |
 | Change speed | [ / ], − / + or Ctrl+wheel over the video |
+| Choose crop easing, then pick a mode | T, then 1–5 |
 | Set selection start or end | I / O |
 | Select the entire recording | Ctrl+A |
 | Set In to the recording start or Out to the recording end | Ctrl+I / Ctrl+O |

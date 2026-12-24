@@ -36,6 +36,7 @@ PATHS = {
     'single': 'M6 2h12v20H6Z',
     'overlay': 'M5 2h14v20H5ZM8 5h8v6H8Z',
     'stack': 'M5 2h14v20H5ZM5 14h14',
+    'curve': 'M3 19C14 19 10 5 21 5M3 16v5M21 3v5',
     'diamond': 'M12 2 22 12 12 22 2 12Z',
     'check': 'M4 12l5 5L20 6',
     'undo': 'M9 5 3 11l6 6M4 11h10q7 0 7 8',

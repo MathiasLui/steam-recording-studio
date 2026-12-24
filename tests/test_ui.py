@@ -87,6 +87,28 @@ class InteractionTests(unittest.TestCase):
         t.sections = []
         self.assertEqual(t.scrub_time(0.1, Qt.ControlModifier, 1), 0.1)
 
+    def test_motion_groups_respect_cut_boundaries_and_disjoint_keys(self):
+        from steam_saver.easing import default_side, transitions
+        from steam_saver.edit import Section
+
+        clips = [Section(0, 4), Section(4, 8)]
+        for clip in clips:
+            clip.keys = [(clip.start + i, 0.5, 0.5, 1) for i in range(4)]
+        self.timeline.set_keys(clips)
+        keys = self.timeline.keys
+        selected = set(keys[2:6])
+        groups = transitions(clips, selected)
+        self.assertEqual(default_side(groups, 4), 'Between')
+        self.assertEqual(groups['Between'], [(clips[0], 2), (clips[1], 0)])
+        self.assertEqual(len(groups['Before']), 3)
+        self.assertEqual(len(groups['After']), 3)
+        self.assertEqual(len(groups['Both']), 4)
+        groups = transitions(clips, {keys[1], keys[6]})
+        self.assertEqual(default_side(groups, 2), 'Both')
+        self.assertFalse(groups['Between'])
+        self.assertEqual(groups['Before'], [(clips[0], 0), (clips[1], 1)])
+        self.assertEqual(groups['After'], [(clips[0], 1), (clips[1], 2)])
+
     def test_matching_keys_connect_only_within_their_section(self):
         from steam_saver.edit import Section
         from steam_saver.timeline import PIN, PURPLE

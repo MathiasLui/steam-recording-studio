@@ -1,13 +1,12 @@
 """Edit crop framing in source coordinates, independently of inspection zoom."""
 
-import itertools
 from bisect import bisect_right
 from dataclasses import asdict
 from fractions import Fraction
 
 from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
-    QComboBox,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -15,12 +14,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSlider,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from .composition import MODES, LayoutDialog
-from .edit import CROP_ASPECTS, EASING, Layout, crop_ratio, output_width, portrait_box, timecode
+from .easing import MotionEditor, default_side, transitions
+from .edit import ADJUSTABLE, CROP_ASPECTS, Layout, crop_ratio, output_width, portrait_box
 from .widgets import ActionButton, Choice, icon, tool
 
 
@@ -37,6 +38,7 @@ class CropPanel(QWidget):
         window.timeline.keyPicked.connect(self.pick_key)
         window.timeline.keyMenu.connect(self.key_menu)
         window.timeline.keysMoved.connect(self.move_keys)
+        window.timeline.keySelectionChanged.connect(lambda: self.sync(window.cursor_time()))
         canvas.cropEnd.connect(window.end_change)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -130,12 +132,8 @@ class CropPanel(QWidget):
         self.key_info.setObjectName('subtitle')
         self.key_info.setWordWrap(True)
         options.addWidget(self.key_info)
-        self.ease = QComboBox()
-        for mode, title in EASING.items():
-            self.ease.addItem(title, mode)
-        self.ease.activated.connect(lambda i: self.apply_easing(self.ease.itemData(i)))
-        self.ease.setAccessibleName('Motion to next key')
-        options.addWidget(self.ease)
+        self.motion = MotionEditor(self)
+        options.addWidget(self.motion)
         self.discard = QPushButton('Discard change')
         self.discard.clicked.connect(self.cancel_draft)
         options.addWidget(self.discard)
@@ -429,6 +427,8 @@ class CropPanel(QWidget):
         w.jump_highlight(key[1])
         self.editing.setChecked(True)
         self.sync(key[1])
+        if self.motion.targets:
+            w.sidebar.ensureWidgetVisible(self.motion)
 
     def move_keys(self, mapping, anchor):
         w = self.window
@@ -443,46 +443,58 @@ class CropPanel(QWidget):
             w.jump_highlight(mapping[anchor][1])
             self.changed()
 
-    def intervals(self, selected):
-        for clip in self.window.edit.sections:
-            for i, (left, right) in enumerate(itertools.pairwise(clip.keys)):
-                if (clip.uid, left[0]) in selected and (
-                    len(selected) == 1 or (clip.uid, right[0]) in selected
-                ):
-                    yield clip, i
-
-    def key_menu(self, key, point):
-        selection = set(self.window.timeline.selected_keys)
-        count = sum(1 for _ in self.intervals(selection))
-        menu = QMenu(self)
-        menu.addSection(
-            f'Motion between selected keys ({count})' if len(selection) > 1 else 'Motion to next key'
-        )
-        actions = {}
-        for mode, title in EASING.items():
-            action = menu.addAction(title)
-            action.setEnabled(bool(count))
-            actions[action] = mode
-        menu.addSeparator()
-        remove = menu.addAction('Remove selected keys' if len(selection) > 1 else 'Remove key')
-        chosen = menu.exec(point)
-        if chosen in actions:
-            self.apply_easing(actions[chosen], selection)
-        elif chosen == remove:
-            self.remove(selection)
-        menu.deleteLater()
-
-    def apply_easing(self, mode, selection=None):
+    def motion_shortcut(self):
         w = self.window
-        if selection is None:
-            clip, _, key = self.context(w.cursor_time())
+        point = QCursor.pos()
+        if not w.edit or not w.edit.portrait or w.timeline.drag:
+            return
+        selected = w.timeline.selected_keys
+        key = w.timeline.key_anchor if w.timeline.key_anchor in selected else next(iter(selected), None)
+        if not key:
+            local = w.timeline.mapFromGlobal(point)
+            key = w.timeline.key_at(local.x(), local.y())
             if not key:
+                clip, t, current = self.context(w.cursor_time())
+                if current:
+                    key = (clip.uid, t)
+            if not key:
+                QToolTip.showText(point, 'Select a crop keyframe to edit its easing.', w.timeline)
                 return
-            selection = {(clip.uid, key[0])}
+            w.timeline.selected_keys = {key}
+            w.timeline.key_anchor = key
+            w.timeline.key_mode = True
+            w.timeline.update()
+        self.key_menu(key, point, remove=False)
+
+    def key_menu(self, key, point, *, remove=True):
+        w = self.window
+        selection = w.timeline.selected_keys.copy()
+        if not self.options.isVisible() or all(abs(w.cursor_time() - t) > 1e-6 for _, t in selection):
+            self.pick_key(key, Qt.NoModifier)
+        else:
+            self.sync(w.cursor_time())
+        if self.motion.targets:
+            w.sidebar.ensureWidgetVisible(self.motion)
+        self.motion.popup(point, remove=remove)
+
+    def apply_easing(self, mode=None, selection=None, *, strength=None):
+        w = self.window
+        if not w.edit:
+            return
+        if selection is None:
+            selection = self.motion.selection
+        groups = transitions(w.edit.sections, selection)
+        side = (
+            self.motion.side
+            if selection == self.motion.selection
+            else default_side(groups, len(selection))
+        )
         with w.changing():
-            for clip, i in self.intervals(selection):
-                clip.change_curve(i, mode)
-            self.changed()
+            for clip, i in groups.get(side, []):
+                if mode is not None or clip.curve(i)[0] in ADJUSTABLE:
+                    clip.change_curve(i, mode, strength)
+            self.motion.sync(selection)
+            w.save_timer.start()
 
     def sync(self, t):
         w = self.window
@@ -563,20 +575,20 @@ class CropPanel(QWidget):
             self.discard.setVisible(bool(self.draft))
             self.previous.setEnabled(self.neighbor(t, -1) is not None)
             self.next.setEnabled(self.neighbor(t, 1) is not None)
-            index = clip.keys.index(key) if key else -1
-            outgoing = key and index + 1 < len(clip.keys)
-            self.ease.setVisible(bool(outgoing))
-            if outgoing:
-                self.ease.setCurrentIndex(self.ease.findData(clip.curve(index)[0]))
-            if clip:
+            selected = w.timeline.selected_keys or ({(clip.uid, key[0])} if key else set())
+            self.motion.sync(selected)
+            if len(selected) > 1:
+                count = len({uid for uid, _ in selected})
+                info = f'{len(selected)} keys selected in {count} ' + (
+                    'sections' if count > 1 else 'section'
+                )
+            elif clip:
                 title = w.section_title(edit.sections.index(clip))
                 info = f'{title}  ({len(clip.editable_keys)} keys)'
-                if self.draft:
-                    info += '\nUnsaved framing. Apply before moving away.'
-                if outgoing:
-                    info += f'\nMotion to {timecode(clip.keys[index + 1][0], True)}'
             else:
                 info = 'Move to kept footage to add a key.'
+            if self.draft:
+                info += '\nUnsaved framing. Apply before moving away.'
             self.key_info.setText(info)
         else:
             self.forget_draft()

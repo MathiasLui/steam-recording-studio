@@ -60,6 +60,7 @@ def draw_marker(p, x, y, kind):
 
 class Timeline(QWidget):
     keyPicked = Signal(object, object)
+    keySelectionChanged = Signal()
     keysMoved = Signal(object, object)
     keyMenu = Signal(object, object)
     rename = Signal(int)
@@ -145,7 +146,9 @@ class Timeline(QWidget):
     def clear_key_selection(self):
         self.key_mode = False
         self.key_anchor = None
-        self.selected_keys.clear()
+        if self.selected_keys:
+            self.selected_keys.clear()
+            self.keySelectionChanged.emit()
         self.update()
 
     def deselect_distant_keys(self, position):
@@ -439,6 +442,8 @@ class Timeline(QWidget):
                     if event.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier):
                         drag_set = self.selected_keys.copy()
                     self.begin_key_drag(key, drag_set, x)
+                else:
+                    self.keySelectionChanged.emit()
             self.update()
             return
         self.clear_key_selection()
@@ -502,7 +507,7 @@ class Timeline(QWidget):
             if key:
                 self.setCursor(Qt.PointingHandCursor)
                 self.setToolTip(
-                    f'Crop key at {timecode(key[1], True)}\nDrag to move. Shift selects a range. Ctrl toggles a key. Right-click for easing.'
+                    f'Crop key at {timecode(key[1], True)}\nDrag to move. Shift selects a range. Ctrl toggles a key. Press T or right-click for easing.'
                 )
                 return
             action, _ = self.hit(x, y)

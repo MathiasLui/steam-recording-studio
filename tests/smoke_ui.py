@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox, QPushButton
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from steam_saver.easing import MotionMenu
 from steam_saver.edit import Layout
 from steam_saver.media import prepare_playback_window
 from steam_saver.share import ShareDialog
@@ -630,12 +631,57 @@ def exercise(window):
     window.redo()
     assert window.edit.sections[0].keys[-1][1] > 0.55
     assert len(timeline.keys) == 2
-    crop.apply_easing('both', set(timeline.keys))
+    motion = crop.motion
+    timeline.fit_kept()
+    timeline.setFocus()
+
+    def click_key(index, modifiers=Qt.NoModifier):
+        point = QPoint(round(timeline.x(timeline.keys[index][1])), OUTPUT + 23)
+        QTest.mouseClick(timeline, Qt.LeftButton, modifiers, point)
+
+    def choose_easing(number):
+        QTest.keyClick(timeline, Qt.Key_T)
+        menu = QApplication.activePopupWidget()
+        assert isinstance(menu, MotionMenu), menu
+        QTest.keyClick(menu, number)
+
+    click_key(1)
+    assert motion.side == 'Before' and motion.isVisible()
+    choose_easing(Qt.Key_4)
     assert window.edit.sections[0].curve(0)[0] == 'both'
     window.undo()
     assert window.edit.sections[0].curve(0)[0] == 'linear'
     window.redo()
     assert window.edit.sections[0].curve(0)[0] == 'both'
+    window.jump_highlight(24)
+    crop.toggle_key()
+    click_key(0)
+    click_key(2, Qt.ShiftModifier)
+    assert motion.side == 'Between' and len(motion.targets) == 2
+    assert '3 keys selected' in crop.key_info.text() and motion.mode is None
+    assert len(motion.graph.curves) == 2
+    choose_easing(Qt.Key_2)
+    assert [curve[0] for curve in window.edit.sections[0].curves] == ['in', 'in']
+    before = len(window.history)
+    motion.strength.setSliderDown(True)
+    motion.strength.setValue(120)
+    motion.strength.setValue(175)
+    motion.strength.setSliderDown(False)
+    assert len(window.history) == before + 1 and motion.amount.text() == '175%'
+    assert [curve[3] for curve in window.edit.sections[0].curves] == [1.75, 1.75]
+    window.undo()
+    assert motion.amount.text() == '100%' and len(timeline.selected_keys) == 3
+    window.undo()
+    assert motion.mode is None
+    click_key(1)
+    assert motion.side == 'After'
+    next(button for button in motion.sides.buttons() if button.text() == 'Before').click()
+    choose_easing(Qt.Key_3)
+    assert [curve[0] for curve in window.edit.sections[0].curves] == ['out', 'linear']
+    window.undo()
+    window.undo()
+    assert len(timeline.keys) == 2
+    click_key(1)
     timeline.fit_kept()
     pos = QPoint(round(timeline.x(22)), OUTPUT + 23)
     QTest.mousePress(timeline, Qt.LeftButton, Qt.NoModifier, pos)
