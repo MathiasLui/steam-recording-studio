@@ -1,14 +1,20 @@
+<!-- Release v0.6.0 -->
+
+Keep a match at 60 FPS, drop a replay to 24 FPS and export just the highlight. You can now do all three without changing the speed of the footage or losing the rest of your edit.
+
 ## Features
 
-- Draw a **Freehand** crop or choose a preset or custom ratio. Preview and export respect each game’s stretch settings.
-- Use **Selection only** to export the kept parts inside the cyan range. Compare quality, check the output and export from any inspector tab.
-- Hover over **Platforms** for clip checks for YouTube Shorts, TikTok, Instagram Reels and X. The checks account for cuts, selection and section speeds.
-- Open **Settings** to manage Discord and Fluxer webhooks before exporting.
-- Keep **Shortcuts** open beside the editor. Look for key hints on buttons, press **M** to mute playback and right-click a zoomed picture to fit it.
-- Find playback controls in the center and selection actions together beneath the timeline. Look for the new play-and-timeline icon in the launcher.
+- **Choose a frame rate.** Pick a preset or type a value in **Export → Project FPS**. Select a kept section and use **Section FPS** to give it a lower rate. Undo and redo work for both settings.
+- **Snap to cuts.** Hold **Ctrl** while scrubbing to snap to nearby section edges, including in fullscreen. **Ctrl+Left** and **Ctrl+Right** pause at the previous or next edge.
+- **Crop to any shape.** Draw a freehand frame, choose a preset or type a custom ratio. Preview and export respect the game’s stretch settings.
+- **Export a selection.** Turn on **Selection only** to export the kept footage inside the cyan range. Excluded gaps stay out. The export controls stay visible across **Export**, **Crop** and **Color**.
+- **Check a clip before sharing.** Hover over **Platforms**, then a destination, for guidance on YouTube Shorts, TikTok, Instagram Reels and X. Checks use the selected footage, its frame rates, crop and duration after speed changes.
+- **Set up sharing in advance.** Manage Discord and Fluxer webhooks in **Settings** before exporting.
+- **Keep shortcuts handy.** Leave **Shortcuts** open beside the editor. Press **M** to mute playback and right-click a zoomed picture to fit it. Playback controls are centered and selection actions sit together beneath the timeline.
 
 ## Bug fixes
 
-- Fixed missing Linux launcher icons after an upgrade and added visible window controls for desktops without a title bar.
-- Made mute state, crop controls, menu highlights and keyframe buttons easier to read.
-- Fixed a clipped percentage in the FFmpeg download window and added an estimated time remaining.
+- Fixed missing Linux launcher icons after an upgrade. Look for the new layered play icon.
+- Added visible window controls on desktops that omit title bars.
+- Made mute and crop states easier to see, restored hover highlights in preset menus and aligned the upload limit with the other export fields.
+- Fixed the clipped percentage in the FFmpeg download window. The progress bar now includes an estimated time remaining.

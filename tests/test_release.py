@@ -72,6 +72,14 @@ class ReleaseTests(unittest.TestCase):
             )
         self.command('minor', '--publish', ok=False)  # empty draft
 
+    def test_draft_for_specific_version(self):
+        self.draft.write_text('<!-- Release v0.11.0 -->\n\n' + self.draft.read_text())
+        self.git('commit', '-am', 'Reserve notes for v0.11.0')
+        self.command('patch', '--publish', ok=False)
+        self.command('major', ok=False)
+        self.command('minor', '--publish')
+        self.command('--check-tag', 'v0.11.0')
+
     def test_rejections(self):
         start = self.git('rev-parse', 'HEAD')
         for bad in ('0.9.0', '0.10.0', '1.2.3', 'v0.10.01', 'v0.11', '0.11.0-rc', '0.10.2'):

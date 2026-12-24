@@ -26,8 +26,10 @@ def version():
     return matches[0]
 
 
-def notes(path):
+def notes(path, tag):
     body = path.read_text(encoding='utf-8').strip()
+    if body.startswith('<!-- Release ') and body.splitlines()[0] != f'<!-- Release {tag} -->':
+        raise ValueError(f'The release version in {path} does not match {tag}.')
     for title in ('Features', 'Bug fixes'):
         headings = re.findall(rf'^## {title}$', body, re.MULTILINE)
         if len(headings) != 1:
@@ -40,7 +42,7 @@ def notes(path):
 def check_tag(tag):
     if tag != 'v' + version():
         raise ValueError(f'Expected v{version()}, got {tag}.')
-    notes(NOTES / f'{tag}.md')
+    notes(NOTES / f'{tag}.md', tag)
 
 
 def remote_version():
@@ -93,7 +95,7 @@ def release(request, publish):
         check_tag(tag)
     elif version() != previous or archive.exists():
         raise ValueError(f'Expected source version {previous} and no existing {archive}.')
-    body = notes(archive if retry else DRAFT)
+    body = notes(archive if retry else DRAFT, tag)
     print(f'origin/main   v{previous} -> {tag}\n\n{body}')
     if not publish:
         print('\nDry run. Add --publish to commit and push main and the tag together.')
