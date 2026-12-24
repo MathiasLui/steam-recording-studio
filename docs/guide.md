@@ -142,6 +142,8 @@ Press **F1** to search the full list by action or key. You can leave it open bes
 | Toggle fullscreen / return to editor | F or F11 / Esc |
 | Step one frame backward or forward | Q / E |
 | Jump five seconds | Left / Right |
+| Jump to the previous or next kept section boundary | Ctrl+Left / Ctrl+Right |
+| Snap to nearby section edges while scrubbing | Hold Ctrl and drag |
 | Previous or next highlight | Shift+Left / Shift+Right |
 | Change speed | [ / ], − / + or Ctrl+wheel over the video |
 | Set selection start or end | I / O |
@@ -159,6 +161,8 @@ Press **F1** to search the full list by action or key. You can leave it open bes
 Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either symbol in the timeline or fullscreen scrub bar to jump and pause. The purple camera button switches between **Screenshots off** and **Screenshots on** for the skip arrows and keyboard shortcuts. Both kinds of events stay visible. Hold Shift during a scrub, move or trim for fine control and roll the wheel while holding Shift to adjust precision.
 
 Middle-click a section in the list or choose **Zoom to section** from its context menu to fit that section with a little room on either side.
+
+Hold **Ctrl** while dragging the playhead in the editor or fullscreen to snap to a nearby kept section start or end. **Ctrl+Left** and **Ctrl+Right** pause at the previous or next boundary in recording order. A shared cut counts once, even if you rearranged the sections.
 
 The slim bar above the ruler shows which part of the recording is visible. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
 

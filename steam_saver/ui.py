@@ -1855,6 +1855,12 @@ class MainWindow(QMainWindow):
         self.timeline.reveal(t)
         self.seek_to(t)
 
+    def jump_boundary(self, direction):
+        if self.playlist:
+            edge = self.timeline.boundary(self.cursor_time(), direction)
+            if edge is not None:
+                self.jump_highlight(edge)
+
     def jump_highlight(self, position):
         if not self.playlist:
             return

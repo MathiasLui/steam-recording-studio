@@ -56,6 +56,37 @@ class InteractionTests(unittest.TestCase):
             QTest.mouseClick(t, Qt.LeftButton, modifier, QPoint(round(t.x(time)), OUTPUT + 23))
             self.assertEqual(len(t.selected_keys), count)
 
+    def test_boundary_navigation_and_ctrl_scrub(self):
+        t = self.timeline
+        t.sections = [(40, 60), (10, 20), (20, 33)]
+        self.assertEqual(t.boundary(20, 1), 33)
+        self.assertEqual(t.boundary(40, -1), 33)
+        self.assertEqual(t.boundary(35, 1), 40)
+        self.assertIsNone(t.boundary(60, 1))
+        self.assertIsNone(t.boundary(10, -1))
+        seeks = []
+        t.seek.connect(seeks.append)
+        start = QPoint(round(t.x(19.2)), 54)
+        QTest.mousePress(t, Qt.LeftButton, Qt.ControlModifier, start)
+        self.assertEqual(seeks[-1], 20)
+        for offset, key, expected in [
+            (5, Qt.ControlModifier, 20),
+            (6, Qt.NoModifier, 19.8),
+            (9, Qt.ControlModifier, 20),
+            (29, Qt.ControlModifier, 22.1),
+        ]:
+            dest = QPointF(start + QPoint(offset, 0))
+            self.app.sendEvent(
+                t,
+                QMouseEvent(
+                    QEvent.MouseMove, dest, t.mapToGlobal(dest), Qt.NoButton, Qt.LeftButton, key
+                ),
+            )
+            self.assertAlmostEqual(seeks[-1], expected)
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, dest.toPoint())
+        t.sections = []
+        self.assertEqual(t.scrub_time(0.1, Qt.ControlModifier, 1), 0.1)
+
     def test_section_and_key_drags(self):
         from steam_saver.edit import Section
 

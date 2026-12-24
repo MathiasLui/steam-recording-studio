@@ -397,9 +397,13 @@ class SeekRail(QWidget):
             step = 0.1 if e.modifiers() & Qt.ShiftModifier else 1
             delta = step * (x - self.last) / max(1, self.track_width())
             self.value = min(1, max(0, self.value + delta))
-            self.hover = self.value
             self.last = x
-            self.seek.emit(self.value * self.timeline.duration)
+            duration = self.timeline.duration
+            position = self.timeline.scrub_time(
+                self.value * duration, e.modifiers(), duration / max(1, self.track_width())
+            )
+            self.hover = position / duration
+            self.seek.emit(position)
         self.update()
 
     def mouseReleaseEvent(self, e):

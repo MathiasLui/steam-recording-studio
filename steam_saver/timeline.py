@@ -178,6 +178,25 @@ class Timeline(QWidget):
                 default=None,
             )
 
+    def boundary(self, position, direction=0):
+        """Find the nearest kept edge in source time, regardless of export order."""
+        edges = (edge for section in self.sections for edge in section)
+        if direction:
+            edges = (edge for edge in edges if (edge - position) * direction > 1e-8)
+        return min(edges, key=lambda edge: (abs(edge - position), edge), default=None)
+
+    def scrub_time(self, position, modifiers, seconds_per_pixel):
+        # Keep the raw drag position independent so the cursor can leave a snap.
+        if modifiers & Qt.ControlModifier:
+            edge = self.boundary(position)
+            if edge is not None and abs(edge - position) <= 12 * seconds_per_pixel:
+                return edge
+        return position
+
+    def seek_scrub(self, event):
+        scale = self.span / max(1, self.width() - 36)
+        self.seek.emit(self.scrub_time(self.scrub, event.modifiers(), scale))
+
     def set_zoom(self, zoom, anchor=None):
         anchor = self.position if anchor is None else anchor
         fraction = max(0, min(1, (anchor - self.offset) / self.span))
@@ -416,7 +435,7 @@ class Timeline(QWidget):
             else:
                 if abs(x - self.x(self.position)) <= 8 and 47 <= y <= 71:
                     self.scrub = self.position
-                self.seek.emit(self.scrub)
+                self.seek_scrub(event)
         self.setToolTip('')
         self.update()
 
@@ -455,7 +474,7 @@ class Timeline(QWidget):
                     + (
                         'Drag to move or resize. Shift for fine control'
                         if action != 'seek'
-                        else 'Drag to scrub. Shift+drag to select. Wheel to zoom'
+                        else 'Drag to scrub. Ctrl snaps to section edges. Shift+drag to select. Wheel to zoom'
                     )
                 )
             return
@@ -474,7 +493,7 @@ class Timeline(QWidget):
             return
         if self.drag == 'seek':
             self.scrub = max(0, min(self.duration, self.scrub + dt))
-            self.seek.emit(self.scrub)
+            self.seek_scrub(event)
             return
         self.delta += dt
         a, b = self.original

@@ -236,6 +236,10 @@ def exercise(window):
     window.selection_changed(31, 34)
     window.cut_selection()
     assert window.edit.kept() == [(25, 31), (34, 40)]
+    timeline.setFocus()
+    for key, edge in [(Qt.Key_Right, 31), (Qt.Key_Right, 34), (Qt.Key_Left, 31)]:
+        QTest.keyClick(timeline, key, Qt.ControlModifier)
+        assert window.cursor_time() == edge and not window.player.isPlaying()
     window.selection_only.click()
     assert not window.platform_checks.isVisible()
     assert not window.export_button.isEnabled() and 'No kept footage' in window.export_info.text()

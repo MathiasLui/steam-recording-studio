@@ -68,6 +68,8 @@ def register(window):
             ('Next frame', ('E', '.'), lambda: w.step(1)),
             ('Back 5 seconds', ('Left',), lambda: w.seek_by(-5)),
             ('Forward 5 seconds', ('Right',), lambda: w.seek_by(5)),
+            ('Previous section boundary', ('Ctrl+Left',), lambda: w.jump_boundary(-1)),
+            ('Next section boundary', ('Ctrl+Right',), lambda: w.jump_boundary(1)),
             ('Previous highlight', ('Shift+Left',), lambda: w.highlight(-1)),
             ('Next highlight', ('Shift+Right',), lambda: w.highlight(1)),
             ('Start of recording', ('Home',), lambda: w.jump(0)),
@@ -91,6 +93,7 @@ def register(window):
             ('Redo', ('Ctrl+Shift+Z', 'Ctrl+Y'), w.redo),
         ],
         'Mouse': [
+            ('Snap playhead to section edges', ('Ctrl+Drag',), None),
             ('Scrub the blue track', ('Click or drag',), None),
             ('Select a new range on the timeline', ('Shift+Drag',), None),
             ('Move a selection or kept section', ('Drag body',), None),
