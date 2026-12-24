@@ -82,7 +82,7 @@ from .session import fingerprint, restore
 from .share import SettingsDialog, ShareDialog
 from .shortcuts import ShortcutDialog, WindowControls, register
 from .silence import SilenceDialog
-from .timeline import GOLD, PURPLE, Overview, Timeline
+from .timeline import GOLD, PIN, PURPLE, Overview, Timeline
 from .tour import Tour
 from .viewer import QualityDialog, Viewer
 from .widgets import ActionButton, Choice, FpsBox, SpeedBox, icon, remaining_time, tool
@@ -611,7 +611,7 @@ class MainWindow(QMainWindow):
         )
         row.addWidget(self.prev_marker)
         marker = QLabel()
-        marker.setPixmap(icon('marker', GOLD).pixmap(16, 16))
+        marker.setPixmap(icon('marker', PIN).pixmap(16, 16))
         row.addWidget(marker)
         self.marker_label = label('Markers', 'subtitle')
         row.addWidget(self.marker_label)

@@ -1,9 +1,10 @@
 """Separate lanes keep scrubbing, draft selection and output editing unambiguous."""
 
 import math
+from itertools import pairwise
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .audio import columns
@@ -13,6 +14,7 @@ from .handles import ResizeDrag
 CYAN = '#61dce7'
 GREEN = '#70e0b2'
 GOLD = '#ffc66a'
+PIN = '#88caff'
 PURPLE = '#ce9aff'
 GRIP = 14
 DRAFT = 78
@@ -31,6 +33,19 @@ def resize_span(original, dx, left, low, high, minimum, centered):
     return a, min(high, max(a + minimum, b + dx))
 
 
+def draw_pin(p, x, y, scale=1):
+    p.save()
+    p.translate(x, y)
+    p.scale(scale, scale)
+    path = QPainterPath(QPointF(0, 7))
+    path.cubicTo(-1, 5, -5.5, 1, -5.5, -1.5)
+    path.cubicTo(-5.5, -8.8, 5.5, -8.8, 5.5, -1.5)
+    path.cubicTo(5.5, 1, 1, 5, 0, 7)
+    path.addEllipse(QPointF(0, -1.7), 2, 2)
+    p.fillPath(path, QColor(PIN))
+    p.restore()
+
+
 def draw_marker(p, x, y, kind):
     p.setPen(Qt.NoPen)
     if kind == 'Screenshot':
@@ -40,10 +55,7 @@ def draw_marker(p, x, y, kind):
         p.setBrush(QColor('#171f2d'))
         p.drawEllipse(QPointF(x, y), 2.4, 2.4)
     else:
-        p.setBrush(QColor(GOLD))
-        p.drawPolygon(
-            QPolygonF([QPointF(x + dx, y + dy) for dx, dy in [(0, -6), (6, 0), (0, 6), (-6, 0)]])
-        )
+        draw_pin(p, x, y)
 
 
 class Timeline(QWidget):
@@ -75,6 +87,7 @@ class Timeline(QWidget):
         self.sections = []
         self.keys = []
         self.key_clips = []
+        self.key_links = []
         self.selected_keys = set()
         self.key_anchor = None
         self.key_mode = False
@@ -118,6 +131,12 @@ class Timeline(QWidget):
         self.keys = sorted(
             ((s.uid, k[0]) for s in sections for k in s.editable_keys), key=lambda item: item[1]
         )
+        self.key_links = [
+            ((s.uid, a[0]), (s.uid, b[0]))
+            for s in sections
+            for a, b in pairwise(s.editable_keys)
+            if all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a[1:], b[1:]))
+        ]
         self.selected_keys.intersection_update(self.keys)
         if self.key_anchor not in self.keys:
             self.key_anchor = None
@@ -143,6 +162,7 @@ class Timeline(QWidget):
         self.drag_key = key
         self.moving_keys = selected
         self.original_keys = self.keys.copy()
+        self.original_links = self.key_links
         self.key_shift = 0
         self.delta = 0
         self.drag_started = False
@@ -164,6 +184,15 @@ class Timeline(QWidget):
                 self.high = min(self.high, max(0, t - self.frame - previous[1]))
             last[uid] = item
 
+    def preview_keys(self, mapping):
+        # A missing entry stays in place. None marks a key trimmed from the preview.
+        self.keys = [new for key in self.original_keys if (new := mapping.get(key, key))]
+        self.key_links = [
+            (a, b)
+            for left, right in self.original_links
+            if (a := mapping.get(left, left)) and (b := mapping.get(right, right))
+        ]
+
     def move_keys(self, x, dt):
         self.delta += dt
         if not self.drag_started:
@@ -176,7 +205,7 @@ class Timeline(QWidget):
             self.setCursor(Qt.ClosedHandCursor)
         self.key_shift = max(self.low, min(self.high, round(self.delta / self.frame) * self.frame))
         self.key_mapping = {key: (key[0], key[1] + self.key_shift) for key in self.moving_keys}
-        self.keys = [self.key_mapping.get(k, k) for k in self.original_keys]
+        self.preview_keys(self.key_mapping)
         self.selected_keys = set(self.key_mapping.values())
         t = self.key_mapping[self.drag_key][1]
         self.hint.emit(f'Crop key at {timecode(t, True)}. Hold Shift for fine control')
@@ -291,6 +320,11 @@ class Timeline(QWidget):
                     Qt.AlignVCenter,
                     p.fontMetrics().elidedText(title, Qt.ElideRight, int(size) - 12),
                 )
+        for left, right in self.key_links:
+            x, end = self.x(left[1]), self.x(right[1])
+            y = OUTPUT + HEIGHT - 9
+            p.fillRect(QRectF(x, y - 2, end - x, 4), QColor('#624f23'))
+            p.fillRect(QRectF(x, y - 1, end - x, 2), QColor('#ffdb42'))
         a, b = self.selection
         x, size = self.x(a), self.x(b) - self.x(a)
         p.fillRect(QRectF(x, DRAFT, size, HEIGHT), QColor('#1d4e5e'))
@@ -438,6 +472,7 @@ class Timeline(QWidget):
                 self.high = min((x for x, y in self.sections if x >= b), default=self.duration)
                 self.sectionSelected.emit(index)
                 self.original_keys = self.keys.copy()
+                self.original_links = self.key_links
             self.setCursor(Qt.ClosedHandCursor)
             self.show_preview()
         elif button == Qt.LeftButton:
@@ -465,7 +500,7 @@ class Timeline(QWidget):
         if not self.drag:
             key = self.key_at(x, y)
             if key:
-                self.setCursor(Qt.OpenHandCursor)
+                self.setCursor(Qt.PointingHandCursor)
                 self.setToolTip(
                     f'Crop key at {timecode(key[1], True)}\nDrag to move. Shift selects a range. Ctrl toggles a key. Right-click for easing.'
                 )
@@ -541,11 +576,13 @@ class Timeline(QWidget):
             if self.index < len(self.key_clips):
                 uid = self.key_clips[self.index][0]
                 delta = a - self.original[0] if self.drag == 'move' else 0
-                self.keys = [
-                    (owner, t + delta) if owner == uid else (owner, t)
-                    for owner, t in self.original_keys
-                    if owner != uid or self.drag == 'move' or a <= t < b
-                ]
+                self.preview_keys(
+                    {
+                        (owner, t): (owner, t + delta) if self.drag == 'move' or a <= t < b else None
+                        for owner, t in self.original_keys
+                        if owner == uid
+                    }
+                )
             self.viewChanged.emit()
         self.selectionChanged.emit(a, b)
         self.show_preview()
@@ -657,8 +694,7 @@ class Overview(QWidget):
             if kind == 'Screenshot':
                 p.fillRect(QRectF(x - 1.5, 10, 3, 6), QColor(PURPLE))
             else:
-                p.setBrush(QColor(GOLD))
-                p.drawPolygon(QPolygonF([QPointF(x - 3, 3), QPointF(x + 3, 3), QPointF(x, 10)]))
+                draw_pin(p, x, 6, 0.6)
         p.setBrush(QColor('#93c4d6'))
         for x in (a - 12, b):
             p.drawRoundedRect(QRectF(x, 2, 12, 16), 3, 3)

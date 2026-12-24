@@ -60,7 +60,7 @@ PATHS = {
     'exit-fullscreen': 'M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6',
     'fullscreen': 'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
     'photo': 'M3 7h5l2-3h4l2 3h5v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
-    'marker': 'M12 3l8 9-8 9-8-9Z',
+    'marker': 'M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
     'settings': 'M3 7h4m4 0h10M3 17h10m4 0h4M7 4v6h4V4ZM13 14v6h4v-6Z',
 }
 

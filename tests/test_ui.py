@@ -87,6 +87,29 @@ class InteractionTests(unittest.TestCase):
         t.sections = []
         self.assertEqual(t.scrub_time(0.1, Qt.ControlModifier, 1), 0.1)
 
+    def test_matching_keys_connect_only_within_their_section(self):
+        from steam_saver.edit import Section
+        from steam_saver.timeline import PIN, PURPLE
+
+        t = self.timeline
+        t.markers = [(50, 'Marker', 'Win'), (50, 'Screenshot', 'Still')]
+        a, b = (0.5, 0.5, 1), (0.6, 0.5, 1)
+        t.set_keys(
+            [Section(10, 20, keys=[(10, *a), (13, *a), (18, *b)]), Section(40, 60, keys=[(40, *b)])]
+        )
+        self.assertEqual(t.key_links, [(t.keys[0], t.keys[1])])
+        image = t.grab().toImage()
+        self.assertEqual(image.pixelColor(round(t.x(11)), OUTPUT + 23), QColor('#ffdb42'))
+        self.assertEqual(image.pixelColor(round(t.x(50)), 28), QColor(PIN))
+        self.assertEqual(image.pixelColor(round(t.x(50)) - 5, 38), QColor(PURPLE))
+        point = QPoint(round(t.x(13)), OUTPUT + 23)
+        QTest.mouseMove(t, point)
+        self.assertEqual(t.cursor().shape(), Qt.PointingHandCursor)
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.mouseMove(t, point + QPoint(20, 0))
+        self.assertEqual(t.key_links[0][1][1], 15)
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, point + QPoint(20, 0))
+
     def test_section_and_key_drags(self):
         from steam_saver.edit import Section
 
