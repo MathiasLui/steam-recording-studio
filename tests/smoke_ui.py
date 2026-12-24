@@ -261,6 +261,36 @@ def exercise(window):
     window.add_selection()
     assert len(window.edit.kept()) == 3
     window.pick_section(1)
+    project, cap = window.project_fps, window.clip_fps
+    history = len(window.history)
+    project.setFocus()
+    project.lineEdit().selectAll()
+    QTest.keyClicks(project, '59.94')
+    QTest.keyClick(project, Qt.Key_Return)
+    assert window.edit.fps == 59.94 and len(window.history) == history + 1
+    QTest.keyClick(project, Qt.Key_Z, Qt.ControlModifier)
+    assert window.edit.fps is None and project.currentText().startswith('Source')
+    QTest.keyClick(project, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+    assert window.edit.fps == 59.94 and project.currentText() == '59.94'
+    assert 'exceeds 40 fps' in checks.checks[-1].warnings[0]
+    cap.setCurrentIndex(cap.findData(24.0))
+    cap.activated.emit(cap.currentIndex())
+    assert window.export_settings().fps_range(20) == (24, 59.94)
+    assert len(window.history) == history + 2
+    window.selection_only.click()
+    assert window.export_settings().fps_range(20) == (24, 24)
+    assert not checks.checks[-1].warnings
+    assert any('24 fps' in text for text in checks.checks[2].warnings)
+    timeline.setFocus()
+    QTest.keyClick(timeline, Qt.Key_Z, Qt.ControlModifier)
+    assert cap.value is None and window.edit.fps == 59.94
+    assert checks.checks[-1].warnings
+    window.redo()
+    assert cap.value == 24 and not checks.checks[-1].warnings
+    window.undo()
+    window.undo()
+    assert window.edit.fps is None and project.currentText().startswith('Source')
+    window.selection_only.click()
     box = window.clip_rate
     QApplication.sendEvent(
         box,

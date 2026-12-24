@@ -2,8 +2,8 @@
 
 import time
 
-from PySide6.QtCore import QRect, QSize, Qt, Slot
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QComboBox,
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .edit import timecode
+from .edit import frame_rate, timecode
 
 PATHS = {
     'crop': 'M6 2v16h16M2 6h16v16',
@@ -205,6 +205,85 @@ class Choice(QComboBox):
 
     def wheelEvent(self, event):
         event.ignore()
+
+
+class FpsBox(Choice):
+    """Commit a preset or typed number once, without recording intermediate keystrokes."""
+
+    committed = Signal(object)
+    invalid = Signal(str)
+
+    def __init__(self, inherited):
+        super().__init__()
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setCompleter(None)
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(5)
+        self.setMinimumHeight(34)
+        self.addItem(inherited)
+        for fps in (10, 12, 15, 20, 23.976, 24, 25, 29.97, 30, 40, 48, 50, 59.94, 60, 90, 120, 144, 240):
+            self.addItem(f'{fps:g}', float(fps))
+        self.value = None
+        self.maximum = 240
+        self.lineEdit().editingFinished.connect(self.commit_text)
+        self.activated.connect(lambda index: self.commit(self.itemData(index)))
+
+    def sync(self, value, maximum=240):
+        self.value = value
+        self.maximum = min(240, maximum)
+        for index in range(1, self.count()):
+            self.model().item(index).setEnabled(self.itemData(index) <= self.maximum)
+        index = 0 if value is None else self.findData(value)
+        self.setCurrentIndex(index)
+        self.setEditText(self.itemText(0) if value is None else f'{value:g}')
+        self.lineEdit().setModified(False)
+
+    def commit(self, value):
+        if value is not None and value > self.maximum:
+            self.invalid.emit(f'Choose a section rate at or below {self.maximum:g} FPS.')
+            self.sync(self.value, self.maximum)
+        elif value != self.value:
+            self.sync(value, self.maximum)
+            self.committed.emit(value)
+        else:
+            self.sync(value, self.maximum)
+
+    def commit_text(self):
+        if not self.lineEdit().isModified():
+            return
+        text = self.currentText().strip().replace(',', '.')
+        if not text or text.casefold() == self.itemText(0).casefold():
+            self.commit(None)
+            return
+        try:
+            value = frame_rate(float(text))
+        except ValueError:
+            self.invalid.emit(f'Enter a frame rate from 1 to {self.maximum:g} FPS.')
+            self.sync(self.value, self.maximum)
+            return
+        self.commit(round(value, 3))
+
+    def event(self, event):
+        # Let the editor own undo/redo once typing has been committed.
+        if (
+            event.type() == QEvent.ShortcutOverride
+            and not self.lineEdit().isModified()
+            and (
+                event.matches(QKeySequence.Undo)
+                or event.matches(QKeySequence.Redo)
+                or (event.key() == Qt.Key_Y and event.modifiers() == Qt.ControlModifier)
+            )
+        ):
+            event.ignore()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and not self.view().isVisible():
+            self.sync(self.value, self.maximum)
+            return
+        super().keyPressEvent(event)
 
 
 def remaining_time(elapsed, fraction):

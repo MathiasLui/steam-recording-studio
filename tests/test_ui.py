@@ -200,6 +200,41 @@ class InteractionTests(unittest.TestCase):
             buttons['Close'].click()
             self.assertFalse(window.isVisible())
 
+    def test_custom_fps(self):
+        from steam_saver.widgets import FpsBox
+
+        box = FpsBox('Project')
+        self.addCleanup(box.close)
+        box.show()
+        box.setFocus()
+        self.app.processEvents()
+        box.sync(None, 60)
+        values = []
+        box.committed.connect(values.append)
+
+        def enter(text):
+            box.lineEdit().selectAll()
+            QTest.keyClicks(box, text)
+            QTest.keyClick(box, Qt.Key_Return)
+
+        enter('22.125')
+        enter('999')
+        enter('nan')
+        enter('12,5')
+        self.assertEqual(values, [22.125, 12.5])
+        self.assertEqual(box.currentText(), '12.5')
+        enter('30')
+        self.assertEqual(values, [22.125, 12.5, 30])
+        box.lineEdit().selectAll()
+        QTest.keyClicks(box, '10')
+        QTest.keyClick(box, Qt.Key_Escape)
+        self.assertEqual(box.currentText(), '30')
+        box.lineEdit().selectAll()
+        QTest.keyClick(box, Qt.Key_Backspace)
+        QTest.keyClick(box, Qt.Key_Return)
+        self.assertIsNone(values[-1])
+        self.assertEqual(box.currentText(), 'Project')
+
     def test_clip_checks(self):
         from steam_saver.platforms import clip_checks
 

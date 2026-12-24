@@ -85,7 +85,7 @@ from .silence import SilenceDialog
 from .timeline import GOLD, PURPLE, Overview, Timeline
 from .tour import Tour
 from .viewer import QualityDialog, Viewer
-from .widgets import ActionButton, Choice, SpeedBox, icon, remaining_time, tool
+from .widgets import ActionButton, Choice, FpsBox, SpeedBox, icon, remaining_time, tool
 
 CRF_HINT = 'Compare quality for a sample size estimate. Choose File size limit for upload caps.'
 
@@ -137,6 +137,7 @@ QPushButton#primary:hover { background: #8ce8eb; }
 QPushButton#primary:disabled { color: #637284; background: #20343e; }
 QLineEdit, QComboBox, QDoubleSpinBox { background: #18232f; border: 1px solid #344355; border-radius: 5px; padding: 6px; selection-background-color: #277e8c; }
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; border: 0; }
+QComboBox:editable QLineEdit { padding:0; border:0; background:transparent; }
 QDoubleSpinBox QLineEdit { padding: 0 5px; border: 0; background: transparent; }
 QLineEdit:focus, QComboBox:focus { border-color: #58dbe0; }
 QComboBox QAbstractItemView { background: #1c2937; selection-background-color: #2d5e72; }
@@ -452,6 +453,15 @@ class MainWindow(QMainWindow):
             combo.setAccessibleName(tip)
             combo.activated.connect(self.change_replay)
             row.addWidget(combo)
+        lib.addLayout(row)
+        row = QHBoxLayout()
+        self.clip_fps_label = QLabel('Section FPS')
+        self.clip_fps = FpsBox('Project')
+        self.clip_fps.setAccessibleName('Section FPS')
+        self.clip_fps.committed.connect(lambda value: self.change_fps(value, section=True))
+        self.clip_fps.invalid.connect(lambda message: self.statusBar().showMessage(message, 5000))
+        row.addWidget(self.clip_fps_label)
+        row.addWidget(self.clip_fps, 1)
         lib.addLayout(row)
         self.tabs.currentChanged.connect(self.populate_sections)
         self.section_actions()
@@ -808,6 +818,15 @@ class MainWindow(QMainWindow):
             'Resolution',
             [('Original', 0)] + [(f'{h}p', h) for h in (1440, 1080, 720, 480, 360, 240, 144)],
         )
+        self.project_fps = FpsBox('Source')
+        self.project_fps.setAccessibleName('Project FPS')
+        self.project_fps.setToolTip(
+            'Export frame rate. Choose a preset or type a number from 1 to 240. '
+            'Use Section FPS below Kept to lower the rate for one section.'
+        )
+        self.project_fps.committed.connect(self.change_fps)
+        self.project_fps.invalid.connect(lambda message: self.statusBar().showMessage(message, 5000))
+        self.form.addRow('Project FPS', self.project_fps)
         self.mode = choice(
             'Rate control', [('Constant quality', 0), ('Target bitrate', 1), ('File size limit', 2)]
         )
@@ -852,6 +871,7 @@ class MainWindow(QMainWindow):
         self.platform.currentIndexChanged.connect(self.update_targets)
         self.update_targets()
         self.limit = UploadLimit()
+        self.limit.lineEdit().setTextMargins(6, 0, 0, 0)
         self.limit.setRange(0.1, 100000)
         self.limit.setDecimals(2)
         self.limit.setSuffix(' MB')
@@ -2268,7 +2288,10 @@ class MainWindow(QMainWindow):
             if not excluded:
                 clip = self.edit.sections[i]
                 speed = f'   {clip.speed:g}×' if clip.speed != 1 else ''
-                item.setText(self.section_title(i) + '\n' + item.text() + speed)
+                title = self.section_title(i)
+                if clip.fps:
+                    title += f'   {clip.output_fps(self.edit.fps or self.fps):g} fps'
+                item.setText(title + '\n' + item.text() + speed)
             if not excluded and self.edit.sections[i].colors:
                 item.setIcon(icon('settings', '#61dce7'))
             item.setData(Qt.UserRole, (a, b))
@@ -2293,11 +2316,31 @@ class MainWindow(QMainWindow):
         )
         self.clip_rate.setCurrentIndex(self.clip_rate.findData(clip.speed if clip else 1))
         self.clip_sound.setCurrentIndex(self.clip_sound.findData(clip.sound if clip else 'preserve'))
-        for box in self.clip_rate, self.clip_sound:
+        project = (self.edit.fps if self.edit else None) or self.fps
+        self.clip_fps.sync(clip.fps if clip else None, project)
+        self.clip_fps.setToolTip(
+            f'Limit this section to a lower export frame rate. Project uses {project:g} FPS. '
+            'If the project rate drops below this limit, the lower rate applies.'
+        )
+        self.clip_fps_label.setVisible(not excluded)
+        for box in self.clip_rate, self.clip_sound, self.clip_fps:
             box.setEnabled(bool(clip))
             box.setVisible(not excluded)
         self.play_section.setText('Play join' if excluded else 'Preview')
         self.change_section.setText('Restore' if excluded else 'Remove')
+
+    def change_fps(self, value, *, section=False):
+        if not self.edit:
+            return
+        target = self.edit
+        if section:
+            index = self.cuts_list.currentRow()
+            if self.tabs.currentIndex() or not 0 <= index < len(self.edit.sections):
+                return
+            target = self.edit.sections[index]
+        with self.changing():
+            target.fps = value
+            self.update_edit()
 
     def change_replay(self):
         index = self.cuts_list.currentRow()
@@ -2340,6 +2383,8 @@ class MainWindow(QMainWindow):
         if not self.edit:
             return
         kept = self.edit.kept()
+        self.project_fps.setItemText(0, f'Source ({round(self.fps, 3):g})')
+        self.project_fps.sync(self.edit.fps)
         self.sync_rate()
         self.timeline.sections = kept
         self.timeline.set_keys(self.edit.sections if self.edit.portrait else [])
@@ -2564,14 +2609,17 @@ class MainWindow(QMainWindow):
             self.platform_checks.set_checks([])
             self.export_info.setText(f'{timecode(duration, True)}   /   Unknown video size')
             return
-        self.export_info.setText(f'{width} × {height}   /   {timecode(duration, True)}')
+        low, high = settings.fps_range(self.fps)
+        rates = f'{low:g}' if low == high else f'{low:g}–{high:g}'
+        self.export_info.setText(f'{width} × {height}   /   {rates} fps\n{timecode(duration, True)}')
         audio = self.audio_tracks.currentData() != -1
         self.platform_checks.set_checks(
             clip_checks(
                 width,
                 height,
                 duration,
-                self.fps,
+                high,
+                min_fps=low,
                 size_mb=settings.estimate_mb(duration, audio) if settings.bitrate_mbps else None,
                 bitrate=settings.bitrate_mbps,
             )
@@ -2581,6 +2629,7 @@ class MainWindow(QMainWindow):
         values = self.edit.adjustments if self.edit else DEFAULTS
         return ExportSettings(
             height=self.resolution.currentData(),
+            fps=self.edit.fps if self.edit else None,
             crf=self.quality.currentData(),
             bitrate_mbps=self.bitrate.value() if self.mode.currentIndex() == 1 else 0,
             limit_mb=self.limit.value() if self.mode.currentIndex() == 2 else 0,
@@ -2776,6 +2825,10 @@ class MainWindow(QMainWindow):
         )
         self.export_button.setEnabled(can_export)
         self.quality_button.setEnabled(can_export)
+        self.project_fps.setEnabled(ready and not busy)
+        if not self.edit:
+            self.project_fps.setItemText(0, 'Source')
+            self.project_fps.sync(None)
         self.audio_tracks.setEnabled(ready and not busy)
         self.stretch.setEnabled(ready and not busy)
         self.aspect.setEnabled(ready and not busy)

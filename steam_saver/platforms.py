@@ -15,8 +15,9 @@ class Check:
     warnings: tuple[str, ...]
 
 
-def clip_checks(width, height, seconds, fps, *, size_mb=None, bitrate=None):
+def clip_checks(width, height, seconds, fps, *, min_fps=None, size_mb=None, bitrate=None):
     """Use encoded dimensions and duration. Allow for even-pixel rounding at 9:16."""
+    low = fps if min_fps is None else min_fps
     short, long = sorted((width, height))
     vertical = abs(width - height * 9 / 16) <= 1
     results = []
@@ -41,7 +42,7 @@ def clip_checks(width, height, seconds, fps, *, size_mb=None, bitrate=None):
         '9:16 to 1.91:1, 720 px and 30 fps. Up to 20 minutes, with 3 minutes recommended for discovery.',
         (width < height * 9 / 16 - 1 or width > height * 1.91 + 1, 'Use a ratio from 9:16 to 1.91:1.'),
         (short < 720, 'Aim for at least 720 px on the short side.'),
-        (fps < 29.97, f'{fps:g} fps is below the 30 fps target.'),
+        (low < 29.97, f'{low:g} fps is below the 30 fps target.'),
         (seconds > 1200 + 1e-8, 'Trim to 20 minutes or less.'),
         (
             180 + 1e-8 < seconds <= 1200 + 1e-8,
@@ -58,7 +59,7 @@ def clip_checks(width, height, seconds, fps, *, size_mb=None, bitrate=None):
             f'Use 32 × 32 through {max_width} × {max_height} px.',
         ),
         (long > 2.39 * short, 'Use a ratio from 1:2.39 to 2.39:1.'),
-        (fps > 40, f'{fps:.2f} fps exceeds 40 fps.'),
+        (fps > 40, f'{fps:g} fps exceeds 40 fps.'),
         (bitrate and bitrate > 25, 'Target bitrate exceeds 25 Mb/s.'),
         (size_mb and size_mb > 512, 'Estimated size exceeds 512 MB.'),
     )

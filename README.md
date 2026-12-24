@@ -78,6 +78,7 @@ Keep gameplay in the main view and show a close-up of a map, timer or player in 
 | Follow a player across the frame | [Animate the crop with keyframes](docs/guide.md#animate-a-crop) |
 | Save a layout for the next recording | [Reuse a crop](docs/guide.md#reuse-a-crop) |
 | Trim pauses without cutting speech | [Review silence with surrounding audio](docs/guide.md#review-silence) |
+| Change FPS for a whole clip or just one section | [Choose the export frame rate](docs/guide.md#choose-the-export-frame-rate) |
 | Check a clip for Shorts, Reels, TikTok or X | [Hover over Platforms](docs/guide.md#check-a-clip) |
 | Send a clip to a chat | [Copy the file or post via webhook](docs/guide.md#share-an-export) |
 | Find missing recordings or saved edits | [Storage and troubleshooting](docs/guide.md#storage-and-troubleshooting) |

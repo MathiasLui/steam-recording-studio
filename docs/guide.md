@@ -45,6 +45,16 @@ Use Ctrl or Shift to select several rows. Playback follows the current row. **Re
 
 Below **Compare export quality**, turn on **Selection only** to export the kept parts of the cyan range. Green sections are clipped at the selection boundaries and any gaps stay excluded. For example, with 10–20 and 25–40 seconds kept, selecting 15–30 exports 15–20 and 25–30. Their order in **Kept**, speed, sound, framing and color still apply. The saved edit stays intact. Turn the switch off to export all kept footage. Opening another recording resets the switch.
 
+## Choose the export frame rate
+
+Use **Export → Project FPS** to match the source, choose a preset, or type a value from 1 to 240 with up to three decimal places. Press Enter to apply it or Esc to cancel typing. A higher rate can repeat frames. Changing FPS keeps the same playback speed and audio timing.
+
+To lower the rate for one section, select it under **Kept** and set **Section FPS** below the speed and audio menus. Choose **Project** to remove that limit. The section always uses the lower of the two rates. Both settings are saved with the edit and support Ctrl+Z and Ctrl+Shift+Z.
+
+For example, set the project to 60 FPS and one section to 24 FPS. The MP4 uses 24 FPS for that section and 60 FPS elsewhere. The footer shows **24–60 fps**. Turn on **Selection only** and select just the 24 FPS section to export at 24 FPS throughout.
+
+Use **Compare export quality** to see a sample at the chosen rate. The editor still uses the original recording for frame stepping and regular playback.
+
 ## Check a clip
 
 The bottom of the inspector stays visible while you scroll **Export**, **Crop** or **Color**. It shows the output size and planned duration after cuts and speed changes. **Selection only** updates both the export and the checks.
@@ -58,7 +68,7 @@ Hover over **Platforms**, then move to a row for details. A green check means th
 | [Instagram Reels](https://help.instagram.com/1038071743007909) | 9:16 through 1.91:1, a 720 px short side and 30 fps. [Up to 20 minutes](https://www.facebook.com/help/instagram/2720958398006062), with 3 minutes recommended to reach new viewers |
 | [X standard web upload](https://help.x.com/en/using-x/x-videos) | Up to 140 seconds and 40 fps, plus dimensions, aspect ratio and, when available, target bitrate and estimated file size |
 
-Checks run locally. Account limits can vary and services can change their rules. Allow a little room for rounding near duration limits. Constant quality has no fixed target bitrate or predictable final size. A checkmark cannot guarantee acceptance.
+For mixed frame rates, the editor checks the fastest included section against maximums and the slowest against minimums. Checks run locally. Account limits can vary and services can change their rules. Allow a little room for rounding near duration limits. Constant quality has no fixed target bitrate or predictable final size. A checkmark cannot guarantee acceptance.
 
 ## Fit an upload limit
 
