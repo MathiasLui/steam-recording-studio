@@ -11,7 +11,7 @@ On first launch, **Quick tour** highlights six parts of the editor. Use **Back**
 3. Choose **Keep only** for your first clip. Select another moment and choose **Add section**. **Remove section** cuts out the selected time. The green track shows kept footage in source order. The **Kept** list sets the export order.
 4. Click a green section to reveal its grips. Drag its body to move it, or drag either grip to trim it. Hold Shift for finer control. Hold **Alt** to trim both ends equally. The inner edge marks the boundary. A thumbnail appears while you drag.
 5. Use **Play edit** to check the joins. The **Excluded** tab lets you preview a join or restore a gap. **Reset edit** asks for confirmation before restoring the entire recording. You can undo it.
-6. Choose the export settings, check the destination and filename under **Save to**, then click **Export MP4**. Existing files are never overwritten.
+6. Choose the export settings, check the destination and filename under **Save to**, then click **Export MP4**. If the filename already exists, choose **Replace** or **Cancel**. The old file stays in place until the new MP4 passes validation.
 
 Steam can reclaim older footage while background recording is active. Stop the game before exporting important footage. Saving an edit does not preserve the underlying video.
 

@@ -11,6 +11,7 @@ Keep a match at 60 FPS, drop a replay to 24 FPS and export just the highlight. Y
 - **Shape the motion between crop keys.** Select either end of a move or several keys together. Press **T** and choose **1–5** for an easing mode. Adjust **Strength** and watch the curves change. A yellow line links identical neighboring keys. Light blue pins now mark Steam events.
 - **Crop to any shape.** Draw a freehand frame, choose a preset or type a custom ratio. Preview and export respect the game’s stretch settings.
 - **Export a selection.** Turn on **Selection only** to export the kept footage inside the cyan range. Excluded gaps stay out. The export controls stay visible across **Export**, **Crop** and **Color**.
+- **Replace a previous export.** Enter the same filename and confirm **Replace**. Canceling or failing the export leaves the old MP4 intact.
 - **Check a clip before sharing.** Hover over **Platforms**, then a destination, for guidance on YouTube Shorts, TikTok, Instagram Reels and X. Checks use the selected footage, its frame rates, crop and duration after speed changes.
 - **Set up sharing in advance.** Manage Discord and Fluxer webhooks in **Settings** before exporting.
 - **Keep shortcuts handy.** Leave **Shortcuts** open beside the editor. Press **M** to mute playback and right-click a zoomed picture to fit it. Playback controls are centered and selection actions sit together beneath the timeline.

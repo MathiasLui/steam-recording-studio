@@ -70,6 +70,7 @@ from .media import (
     MediaError,
     Playlist,
     Runner,
+    export_file_version,
     export_video,
     ffprobe,
     handle_frame,
@@ -2996,6 +2997,23 @@ class MainWindow(QMainWindow):
 
         self.start_job(encode, complete, fail)
 
+    def confirm_replace(self, target):
+        box = QMessageBox(self)
+        box.setWindowTitle('Replace export?')
+        box.setIcon(QMessageBox.Warning)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(f'Replace “{target.name}”?')
+        box.setInformativeText(
+            f'A file with this name already exists in {target.parent}.\n\n'
+            'The existing file will be replaced only after the new MP4 passes validation.'
+        )
+        replace = box.addButton('Replace', QMessageBox.DestructiveRole)
+        cancel = box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is replace
+
     def export(self):
         if not self.playlist or self.runner or not self.valid_budget or not self.edit.kept():
             return
@@ -3014,8 +3032,12 @@ class MainWindow(QMainWindow):
             name += '.mp4'
         self.filename.setText(name)
         target = folder.absolute() / name
-        if target.exists():
-            self.show_error('That file already exists. Choose a new name.')
+        try:
+            version = export_file_version(target)
+        except (MediaError, OSError) as error:
+            self.show_error(str(error))
+            return
+        if version is not None and not self.confirm_replace(target):
             return
         self.remember_folder()
         self.player.pause()
@@ -3044,7 +3066,9 @@ class MainWindow(QMainWindow):
 
         def render(progress):
             runner.stage = lambda title, value: progress((title, value, runner.written))
-            return export_video(runner, playlist, ranges, target, settings, progress)
+            return export_video(
+                runner, playlist, ranges, target, settings, progress, replace_version=version
+            )
 
         self.start_job(render, complete, fail, self.report_progress)
 

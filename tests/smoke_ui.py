@@ -857,6 +857,27 @@ def exercise(window):
             dialog.accept()
             check.stop()
 
+    output.write_bytes(b'old export')
+    prompts = []
+
+    def answer_prompt(accept):
+        box = QApplication.activeModalWidget()
+        if isinstance(box, QMessageBox):
+            prompts.append((box.text(), box.defaultButton() == box.button(QMessageBox.Cancel)))
+            if accept:
+                next(
+                    button
+                    for button in box.buttons()
+                    if box.buttonRole(button) == QMessageBox.DestructiveRole
+                ).click()
+            else:
+                QTest.keyClick(box, Qt.Key_Escape)
+
+    QTimer.singleShot(0, lambda: answer_prompt(False))
+    window.export()
+    assert window.runner is None and output.read_bytes() == b'old export'
+    assert len(prompts) == 1 and output.name in prompts[0][0] and prompts[0][1]
+    QTimer.singleShot(0, lambda: answer_prompt(True))
     check = QTimer()
     check.timeout.connect(dismiss_share)
     check.start(50)
@@ -864,7 +885,7 @@ def exercise(window):
     assert window.runner and not window.destination.isEnabled()
     assert window.task_duration == 1.5
     yield lambda: window.runner is None and shared
-    assert shared == [output] and output.exists() and output.stat().st_size < 400000
+    assert len(prompts) == 2 and shared == [output] and 1000 < output.stat().st_size < 400000
     with patch.object(window, 'ask_restore', return_value=False) as prompt:
         for i in range(2):
             window.seen.clear()

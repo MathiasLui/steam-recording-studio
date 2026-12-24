@@ -18,6 +18,7 @@ from steam_saver.media import (
     MediaError,
     Playlist,
     Runner,
+    export_file_version,
     export_video,
     ffprobe,
     handle_frame,
@@ -510,6 +511,36 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertEqual(window.frames, tuple(sorted(window.frames)))
         self.assertGreater(self.pixel(window.path, 0.2)[0], 200)
         self.assertGreater(self.pixel(window.path, 1.4)[2], 200)
+
+    def test_confirmed_export_protects_the_previous_file(self):
+        playlist = self.playlist(self.recording(), 'replacement')
+        out = self.root / 'replace.mp4'
+        out.write_bytes(b'old export')
+        version = export_file_version(out)
+        runner = Runner()
+        settings = ExportSettings(height=90, preset='ultrafast')
+
+        def render():
+            export_video(runner, playlist, [(0, 0.6)], out, settings, replace_version=version)
+
+        runner.stage = lambda title, ratio: runner.cancel() if title == 'Checking MP4' else None
+        with self.assertRaisesRegex(MediaError, 'Cancelled'):
+            render()
+        self.assertEqual(out.read_bytes(), b'old export')
+        runner = Runner()
+        with (
+            patch('steam_saver.media.ffprobe', return_value={'streams': []}),
+            self.assertRaisesRegex(MediaError, 'expected video'),
+        ):
+            render()
+        self.assertEqual(out.read_bytes(), b'old export')
+        runner.stage = lambda title, ratio: (
+            out.write_bytes(b'newer file') if title == 'Checking MP4' else None
+        )
+        with self.assertRaisesRegex(MediaError, 'changed during export'):
+            render()
+        self.assertEqual(out.read_bytes(), b'newer file')
+        self.assertFalse(list(self.root.glob('.steam-studio-*')))
 
     def test_cancelled_export_publishes_nothing(self):
         r = self.recording()

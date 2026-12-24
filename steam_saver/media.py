@@ -7,6 +7,7 @@ import json
 import math
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -612,7 +613,24 @@ def _encode_parts(runner, playlist, ranges, settings, temp, total, progress):
     return final
 
 
-def publish_file(final, target):
+def export_file_version(target):
+    """Identify the file the user saw when confirming replacement."""
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise MediaError('That name is used by a folder, link or special file. Choose a new filename.')
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def publish_file(final, target, replace_version=None):
+    if replace_version is not None:
+        if export_file_version(target) != replace_version:
+            raise MediaError('The destination changed during export. Check the file and try again.')
+        # Only the validated, complete MP4 ever replaces the existing file.
+        final.replace(target)
+        return
     try:
         os.link(final, target)
     except FileExistsError:
@@ -630,11 +648,22 @@ def publish_file(final, target):
                 raise
 
 
-def export_video(runner, playlist, ranges, target: Path, settings, progress=lambda value: None):
+def export_video(
+    runner,
+    playlist,
+    ranges,
+    target: Path,
+    settings,
+    progress=lambda value: None,
+    *,
+    replace_version=None,
+):
     if not ranges:
         raise MediaError('There are no kept regions to export.')
-    if target.exists():
-        raise MediaError('Choose a new filename. Existing videos are never overwritten.')
+    if export_file_version(target) != replace_version:
+        raise MediaError(
+            'The destination has changed or already exists. Confirm replacement or choose a new filename.'
+        )
     if any(
         not math.isfinite(a)
         or not math.isfinite(b)
@@ -674,7 +703,7 @@ def export_video(runner, playlist, ranges, target: Path, settings, progress=lamb
             )
         if runner.cancelled.is_set():
             raise MediaError('Cancelled')
-        publish_file(final, target)
+        publish_file(final, target, replace_version)
         progress(1)
     return target
 
