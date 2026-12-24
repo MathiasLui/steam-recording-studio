@@ -318,6 +318,28 @@ def exercise(window):
     window.set_source_position(32.3, False)
     yield lambda: abs(window.source_position() - 32.3) < 0.07
     assert window.player.playbackRate() == 0.5 and window.speed.currentData() == 0.5
+    # The source runs at 20 fps, half speed delivers 10 frames/sec.
+    # A 4 fps cap must hold frames without changing the half-speed clock.
+    window.change_fps(8)
+    window.change_fps(4, section=True)
+    presented = []
+    window.video.framePresented.connect(presented.append)
+    window.player.play()
+    yield lambda: window.source_position() >= 32.8
+    assert window.player.playbackRate() == 0.5
+    assert window.video.cadence == (32, 4, 0.5)
+    assert 2 <= len(presented) <= 6, presented
+    assert window.audio.volume() == 0
+    window.video.framePresented.disconnect(presented.append)
+    yield lambda: window.source_position() >= 33.25
+    assert window.video.cadence == (0, 8, 1)
+    assert window.player.playbackRate() == 1
+    window.player.pause()
+    assert window.video.cadence is None
+    window.undo()
+    window.undo()
+    window.set_source_position(32.3, False)
+    yield lambda: abs(window.source_position() - 32.3) < 0.07
     window.speed.step(1)
     assert window.apply_speed.isVisible() and window.edit.at(32).speed == 0.5
     window.apply_speed.click()

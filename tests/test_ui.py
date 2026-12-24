@@ -200,6 +200,43 @@ class InteractionTests(unittest.TestCase):
             buttons['Close'].click()
             self.assertFalse(window.isVisible())
 
+    def test_live_frame_rates(self):
+        from PySide6.QtMultimedia import QVideoFrame
+
+        from steam_saver.viewer import Viewer
+
+        viewer = Viewer()
+        self.addCleanup(viewer.close)
+        shown = []
+        viewer.framePresented.connect(shown.append)
+        image = QImage(16, 16, QImage.Format_RGB32)
+        image.fill(Qt.red)
+        frame = QVideoFrame(image)
+        # 60 source frames over one second, played at half speed.
+        for i in range(60):
+            viewer.present_paced(frame, 10 + i / 60, 10 + (i + 1) / 60, 10, 12, 0.5)
+            if viewer.pending_frame:
+                viewer.frame_timer.stop()
+                viewer.present_pending()
+        self.assertEqual(len(shown), 24)
+        for i, t in enumerate(shown):
+            self.assertAlmostEqual(t, 10 + i / 24)
+        self.assertIs(viewer.stack.currentWidget(), viewer.canvas)
+        self.assertFalse(viewer.canvas.image.isNull())
+        viewer.present_paced(frame, 11, 11.02, 11, 5, 1)
+        self.assertEqual(shown[-1], 11)
+        viewer.present_paced(frame, 11.08, 11.10, 11, 5, 1)
+        self.assertEqual(shown[-1], 11)
+        viewer.present_paced(frame, 11.04, 11.06, 11, 5, 1)
+        self.assertEqual(shown[-1], 11.04)
+        viewer.present_paced(frame, 11.18, 11.23, 11, 5, 1)
+        self.assertTrue(viewer.frame_timer.isActive())
+        viewer.present(frame, 11.19)
+        self.assertFalse(viewer.frame_timer.isActive())
+        self.assertIsNone(viewer.pending_frame)
+        self.assertEqual(shown[-1], 11.19)
+        self.assertIs(viewer.stack.currentWidget(), viewer.native)
+
     def test_custom_fps(self):
         from steam_saver.widgets import FpsBox
 

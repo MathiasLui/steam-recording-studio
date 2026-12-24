@@ -1,8 +1,10 @@
 """Native playback at fit, with a shared zoomable canvas for inspection and comparison."""
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QShortcut, QWindow
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoFrame
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QDialog,
@@ -447,6 +449,7 @@ class SeekRail(QWidget):
 class Viewer(QWidget):
     fullscreenRequested = Signal()
     playRequested = Signal()
+    framePresented = Signal(float)
 
     def __init__(self):
         super().__init__()
@@ -459,7 +462,10 @@ class Viewer(QWidget):
         self.stack.addWidget(self.native)
         self.stack.addWidget(self.canvas)
         self.canvas.zoomChanged.connect(self.sync)
-        self.videoSink().videoFrameChanged.connect(self.frame)
+        self.cadence = None
+        self.pending_frame = None
+        self.frame_timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
+        self.frame_timer.timeout.connect(self.present_pending)
         self.fullscreen_button = tool(
             'fullscreen', 'Fullscreen (F or F11)', self.fullscreenRequested.emit, 'F'
         )
@@ -560,13 +566,69 @@ class Viewer(QWidget):
         return super().eventFilter(obj, e)
 
     def clear_frame(self):
+        self.reset_cadence()
         self.holding = False
         self.canvas.image = QImage()
         self.canvas.update()
 
     def hold_frame(self, active):
+        if active:
+            self.reset_cadence()
         self.holding = active
         self.sync()
+
+    def reset_cadence(self, cadence=None):
+        self.frame_timer.stop()
+        self.pending_frame = None
+        self.last_slot = None
+        if self.cadence != cadence:
+            self.cadence = cadence
+            self.sync()
+
+    def present(self, frame, position):
+        if self.cadence is not None:
+            self.reset_cadence()
+        self.display(frame, position)
+
+    def display(self, frame, position):
+        self.framePresented.emit(position)
+        self.frame(frame)
+
+    def present_paced(self, frame, position, end, origin, fps, speed):
+        """Sample source timestamps on the export grid, leaving Qt in charge of audio."""
+        cadence = (origin, fps, speed)
+        if cadence != self.cadence or position < self.last_position:
+            self.reset_cadence(cadence)
+        self.last_position = position
+        # A slot spans speed/fps seconds of the source. Deriving its number
+        # from timestamps avoids accumulating rounded timer intervals.
+        period = speed / fps
+        slot = math.floor((position - origin + 1e-6) / period)
+        if self.pending_frame is not None:
+            self.frame_timer.stop()
+            # A busy UI may deliver the next decoded frame before the timer.
+            # Still use the frame that covered the requested sample time.
+            if self.pending_frame[1] == slot:
+                self.present_pending()
+            else:
+                self.pending_frame = None
+        if slot != self.last_slot:
+            self.last_slot = slot
+            self.display(frame, position)
+
+        # At e.g. 60 -> 24 fps, every other output frame falls between
+        # decoded frames. Hold the source image until that presentation time.
+        due = origin + (slot + 1) * period
+        if due < end - 1e-6:
+            self.pending_frame = (QVideoFrame(frame), slot + 1, due)
+            self.frame_timer.start(max(1, round(1000 * (due - position) / speed)))
+
+    def present_pending(self):
+        if self.pending_frame is None:
+            return
+        frame, self.last_slot, due = self.pending_frame
+        self.pending_frame = None
+        self.display(frame, due)
 
     def frame(self, frame):
         if frame.isValid() and self.stack.currentWidget() == self.canvas:
@@ -579,6 +641,7 @@ class Viewer(QWidget):
         # Native video windows can obscure sibling controls on some platforms.
         if (
             self.holding
+            or self.cadence is not None
             or self.touring
             or self.fullscreen
             or self.canvas.aspect
@@ -588,7 +651,8 @@ class Viewer(QWidget):
             or not self.fullscreen_button.isHidden()
         ):
             self.stack.setCurrentWidget(self.canvas)
-            self.frame(self.videoSink().videoFrame())
+            if self.cadence is None:
+                self.frame(self.videoSink().videoFrame())
             # QStackedLayout raises the new video surface over sibling controls.
             # Raise both again AFTER every switch, including the first mouse move.
             if not self.navigation.isHidden():

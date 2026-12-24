@@ -22,7 +22,7 @@ The recording starts fully kept. Press **C** inside a green section to split it 
 - **Add section** fills only uncovered time. If you already kept 10–20 seconds and select 15–30, the new section covers 20–30. Touching sections stay separate and cannot overlap.
 - Hold **Shift** to change the button to **Extend section**. In the example above this gives one section from 10–30. Extending across a gap merges the sections on both sides. You can also right-click a section to merge it with a neighbor. If settings differ, choose which to keep.
 - Drag items in **Kept** to rearrange playback and export. New sections start in chronological order until you reorder the list. Further additions go at the end.
-- Select a kept section and use the speed and audio menus below the list. Scroll over either speed control to adjust it. **Keep pitch**, **Shift pitch** and **Mute** apply to that section. At 0.5×, ten seconds take twenty seconds in the export. Regular playback follows each section's speed and audio settings. The speed under the player is a temporary override until the next section. Click the checkmark beside the speed to apply it to the section under the playhead. **Play edit** starts with the saved speeds. Pitch changes in live playback depend on Qt support.
+- Select a kept section and use the speed and audio menus below the list. Scroll over either speed control to adjust it. **Keep pitch**, **Shift pitch** and **Mute** apply to that section. At 0.5×, ten seconds take twenty seconds in the export. Regular playback follows each section’s speed, frame rate and audio settings. The speed under the player is a temporary override until the next section. Click the checkmark beside the speed to apply it to the section under the playhead. **Play edit** starts with the saved speeds. Pitch changes in live playback depend on Qt support.
 - **Undo** and **Redo** cover range edits, names, order, framing, section speed and silence cuts.
 
 ### Review silence
@@ -53,7 +53,9 @@ To lower the rate for one section, select it under **Kept** and set **Section FP
 
 For example, set the project to 60 FPS and one section to 24 FPS. The MP4 uses 24 FPS for that section and 60 FPS elsewhere. The footer shows **24–60 fps**. Turn on **Selection only** and select just the 24 FPS section to export at 24 FPS throughout.
 
-Use **Compare export quality** to see a sample at the chosen rate. The editor still uses the original recording for frame stepping and regular playback.
+Press **Space**, **Play selection** or **Play edit** to preview the frame rate, including in fullscreen. If a section plays at half speed with a 10 FPS cap, playback still takes twice as long and shows up to ten different frames per second. Higher rates cannot create new motion beyond the source frames. Display refresh rate and hardware performance can also limit live preview.
+
+Pause to scrub or step through the original frames for precise cuts. Use **Compare export quality** to see an encoded sample at the chosen rate.
 
 ## Check a clip
 

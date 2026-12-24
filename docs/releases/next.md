@@ -4,7 +4,7 @@ Keep a match at 60 FPS, drop a replay to 24 FPS and export just the highlight. Y
 
 ## Features
 
-- **Choose a frame rate.** Pick a preset or type a value in **Export → Project FPS**. Select a kept section and use **Section FPS** to give it a lower rate. Undo and redo work for both settings.
+- **Choose a frame rate.** Pick a preset or type a value in **Export → Project FPS**. Select a kept section and use **Section FPS** to give it a lower rate. Preview the result as you play, including in slow motion and fullscreen. Undo and redo work for both settings.
 - **Snap to cuts.** Hold **Ctrl** while scrubbing to snap to nearby section edges, including in fullscreen. **Ctrl+Left** and **Ctrl+Right** pause at the previous or next edge.
 - **Crop to any shape.** Draw a freehand frame, choose a preset or type a custom ratio. Preview and export respect the game’s stretch settings.
 - **Export a selection.** Turn on **Selection only** to export the kept footage inside the cyan range. Excluded gaps stay out. The export controls stay visible across **Export**, **Crop** and **Color**.

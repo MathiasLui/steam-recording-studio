@@ -512,6 +512,7 @@ class MainWindow(QMainWindow):
         content.addLayout(top)
         self.player.setVideoOutput(self.video.native)
         self.video.videoSink().videoFrameChanged.connect(self.first_frame)
+        self.video.framePresented.connect(self.show_colors)
         self.video_layout = content
         self.video.fullscreenRequested.connect(self.toggle_fullscreen)
         content.addWidget(self.video, 1)
@@ -821,7 +822,7 @@ class MainWindow(QMainWindow):
         self.project_fps = FpsBox('Source')
         self.project_fps.setAccessibleName('Project FPS')
         self.project_fps.setToolTip(
-            'Export frame rate. Choose a preset or type a number from 1 to 240. '
+            'Preview and export frame rate. Choose a preset or type a number from 1 to 240. '
             'Use Section FPS below Kept to lower the rate for one section.'
         )
         self.project_fps.committed.connect(self.change_fps)
@@ -1437,6 +1438,7 @@ class MainWindow(QMainWindow):
             self.playback_failed(self.cursor_time(), message)
 
     def seek_player(self, seconds):
+        self.video.reset_cadence()
         # The direct PySide setPosition binding keeps the GIL while Qt connects
         # the new audio renderer. The old renderer needs the GIL in disconnectNotify
         # while holding Qt's connection mutex. invokeMethod releases the GIL and
@@ -1479,6 +1481,8 @@ class MainWindow(QMainWindow):
             self.retry_open()
 
     def playback_state(self, state):
+        if state != QMediaPlayer.PlaybackState.PlayingState and self.video.cadence is not None:
+            self.video.reset_cadence()
         if state == QMediaPlayer.PlaybackState.PlayingState:
             self.paused_target = None
             self.last_frame = time.monotonic()
@@ -1513,9 +1517,7 @@ class MainWindow(QMainWindow):
         self.good_frames += 1
         if self.good_frames == 8:
             self.recoveries = 0
-        if self.edit and frame.startTime() >= 0:
-            t = self.window_offset + frame.startTime() / 1e6
-            self.show_colors(t if self.player.isPlaying() else self.cursor_time())
+        self.present_frame(frame)
         if self.loading_source:
             self.loading_source = False
             self.video.hold_frame(False)
@@ -1531,6 +1533,31 @@ class MainWindow(QMainWindow):
             if abs(self.source_position() - self.pending_position) > tolerance:
                 self.seek_player(self.pending_position)
             self.position_changed(self.player.position())
+
+    def present_frame(self, frame):
+        if not self.edit or not self.player.isPlaying() or frame.startTime() < 0:
+            self.video.present(frame, self.cursor_time())
+            return
+        position = self.window_offset + frame.startTime() / 1e6
+        clip = self.playback_clip(position)
+        project = self.edit.fps or self.fps
+        fps = clip.output_fps(project) if clip else project
+        speed = self.player.playbackRate()
+        if (
+            self.reviewing_silence
+            or self.timeline.drag == 'seek'
+            or self.video.rail.dragging
+            or fps >= self.fps * speed
+        ):
+            self.video.present(frame, position)
+            return
+        origin, limit = clip.bounds if clip else (0, self.edit.duration)
+        if self.preview_mode:
+            ranges, index = self.preview_mode
+            origin, limit = ranges[index]
+        duration = (frame.endTime() - frame.startTime()) / 1e6
+        end = position + (duration if duration > 0 else 1 / self.fps)
+        self.video.present_paced(frame, position, min(end, limit), origin, fps, speed)
 
     def source_position(self):
         return self.window_offset + self.player.position() / 1000
@@ -2319,7 +2346,7 @@ class MainWindow(QMainWindow):
         project = (self.edit.fps if self.edit else None) or self.fps
         self.clip_fps.sync(clip.fps if clip else None, project)
         self.clip_fps.setToolTip(
-            f'Limit this section to a lower export frame rate. Project uses {project:g} FPS. '
+            f'Limit preview and export for this section. Project uses {project:g} FPS. '
             'If the project rate drops below this limit, the lower rate applies.'
         )
         self.clip_fps_label.setVisible(not excluded)
