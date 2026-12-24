@@ -87,6 +87,18 @@ class InteractionTests(unittest.TestCase):
         t.sections = []
         self.assertEqual(t.scrub_time(0.1, Qt.ControlModifier, 1), 0.1)
 
+    def test_frame_step_separates_decode_time_from_exact_key_time(self):
+        from steam_saver.timeline import frame_step
+
+        frames = (0, 0.041, 0.084, 0.125, 0.167)
+        keys = [('a', 0.041), ('a', 0.122)]
+        self.assertEqual(frame_step(frames, keys, 0, 1, 24), (0.041, 0.0625))
+        self.assertEqual(frame_step(frames, keys, 0.084, 1, 24)[0], 0.122)
+        self.assertEqual(frame_step(frames, keys, 0.167, -1, 24)[0], 0.122)
+        self.assertEqual(frame_step(frames, keys, 0.122, -1, 24)[0], 0.084)
+        self.assertEqual(frame_step(frames, keys, 0.122, 1, 24)[0], 0.167)
+        self.assertEqual(frame_step((), keys, 0, 1, 24)[0], 0.041)
+
     def test_motion_groups_respect_cut_boundaries_and_disjoint_keys(self):
         from steam_saver.easing import default_side, transitions
         from steam_saver.edit import Section
@@ -122,6 +134,11 @@ class InteractionTests(unittest.TestCase):
         self.assertEqual(t.key_links, [(t.keys[0], t.keys[1])])
         image = t.grab().toImage()
         self.assertEqual(image.pixelColor(round(t.x(11)), OUTPUT + 23), QColor('#ffdb42'))
+        t.key_draft = t.keys[1]
+        self.assertNotEqual(
+            t.grab().toImage().pixelColor(round(t.x(11)), OUTPUT + 23), QColor('#ffdb42')
+        )
+        t.key_draft = None
         self.assertEqual(image.pixelColor(round(t.x(50)), 28), QColor(PIN))
         self.assertEqual(image.pixelColor(round(t.x(50)) - 5, 38), QColor(PURPLE))
         point = QPoint(round(t.x(13)), OUTPUT + 23)

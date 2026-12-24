@@ -301,7 +301,9 @@ class Section:
         if t <= previous[0]:
             return previous[1:]
         for index, key in enumerate(self.keys[1:]):
-            if t <= key[0]:
+            if t == key[0]:
+                return key[1:]
+            if t < key[0]:
                 progress = interpolate(self.curve(index), (t - previous[0]) / (key[0] - previous[0]))
                 return tuple(a + (b - a) * progress for a, b in zip(previous[1:], key[1:]))
             previous = key

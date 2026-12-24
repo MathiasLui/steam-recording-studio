@@ -1,6 +1,7 @@
 """Separate lanes keep scrubbing, draft selection and output editing unambiguous."""
 
 import math
+from bisect import bisect_right
 from itertools import pairwise
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -20,6 +21,32 @@ GRIP = 14
 DRAFT = 78
 OUTPUT = 117
 HEIGHT = 32
+
+
+def frame_step(frames, keys, position, direction, fps):
+    """Return the exact edit time and a separate, safe seek inside the decoded frame."""
+    epsilon = 0.0006
+    i = bisect_right(frames, position + epsilon) - 1
+    on_key = any(abs(t - position) < 1e-6 for _, t in keys)
+    if on_key and 0 <= i < len(frames) - 1 and position > (frames[i] + frames[i + 1]) / 2:
+        i += 1
+    i += direction
+    if 0 <= i < len(frames) and abs(frames[i] - position) < 3 / fps:
+        start = frames[i]
+        end = frames[i + 1] if i + 1 < len(frames) else start + 1 / fps
+        previous = frames[i - 1] if i else start - 1 / fps
+    else:
+        index = round(position * fps) if on_key else math.floor((position + epsilon) * fps)
+        start = (index + direction) / fps
+        previous, end = start - 1 / fps, start + 1 / fps
+    # Retiming or dragging can put a key between source timestamps. Visit it
+    # at its stored time instead of merely highlighting a nearby frame.
+    edge = (start + (end if direction > 0 else previous)) / 2
+    candidates = (
+        t for _, t in keys if (t - position) * direction > 1e-6 and (t - edge) * direction <= 0
+    )
+    target = min(candidates, key=lambda t: abs(t - position), default=start)
+    return target, (start + end) / 2
 
 
 def resize_span(original, dx, left, low, high, minimum, centered):
@@ -89,6 +116,7 @@ class Timeline(QWidget):
         self.keys = []
         self.key_clips = []
         self.key_links = []
+        self.key_draft = None
         self.selected_keys = set()
         self.key_anchor = None
         self.key_mode = False
@@ -136,7 +164,7 @@ class Timeline(QWidget):
             ((s.uid, a[0]), (s.uid, b[0]))
             for s in sections
             for a, b in pairwise(s.editable_keys)
-            if all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a[1:], b[1:]))
+            if a[1:] == b[1:]
         ]
         self.selected_keys.intersection_update(self.keys)
         if self.key_anchor not in self.keys:
@@ -324,6 +352,8 @@ class Timeline(QWidget):
                     p.fontMetrics().elidedText(title, Qt.ElideRight, int(size) - 12),
                 )
         for left, right in self.key_links:
+            if self.key_draft in (left, right):
+                continue
             x, end = self.x(left[1]), self.x(right[1])
             y = OUTPUT + HEIGHT - 9
             p.fillRect(QRectF(x, y - 2, end - x, 4), QColor('#624f23'))
@@ -599,6 +629,8 @@ class Timeline(QWidget):
         button = Qt.MiddleButton if self.drag == 'pan' else Qt.LeftButton
         if event.button() == button:
             self.finish_drag()
+            if self.key_at(*event.position().toTuple()):
+                self.setCursor(Qt.PointingHandCursor)
 
     def finish_drag(self):
         self.resizing.stop()

@@ -597,6 +597,14 @@ def exercise(window):
     assert len(window.edit.sections[0].keys) == 1
     window.step(1)
     yield lambda: not window.seek_timer.isActive() and window.source_position() > 20.04
+    assert abs(timeline.position - 20.05) < 1e-6
+    window.step(-1)
+    yield lambda: not window.seek_timer.isActive()
+    assert timeline.position == timeline.keys[0][1] == window.cursor_time()
+    assert timeline.selected_keys == {timeline.keys[0]}
+    window.step(1)
+    yield lambda: not window.seek_timer.isActive()
+    assert not timeline.selected_keys
     crop.center()
     crop.key.click()
     assert abs(window.edit.sections[0].keys[1][0] - window.edit.sections[0].keys[0][0] - 0.05) < 0.001

@@ -8,7 +8,6 @@ import shutil
 import tempfile
 import threading
 import time
-from bisect import bisect_right
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -83,7 +82,7 @@ from .session import fingerprint, restore
 from .share import SettingsDialog, ShareDialog
 from .shortcuts import ShortcutDialog, WindowControls, register
 from .silence import SilenceDialog
-from .timeline import GOLD, PIN, PURPLE, Overview, Timeline
+from .timeline import GOLD, PIN, PURPLE, Overview, Timeline, frame_step
 from .tour import Tour
 from .viewer import QualityDialog, Viewer
 from .widgets import ActionButton, Choice, FpsBox, SpeedBox, icon, remaining_time, tool
@@ -1664,7 +1663,7 @@ class MainWindow(QMainWindow):
         if self.player.mediaStatus() == QMediaPlayer.MediaStatus.LoadedMedia:
             self.media_status(QMediaPlayer.MediaStatus.LoadedMedia)
 
-    def set_source_position(self, seconds, playing=None):
+    def set_source_position(self, seconds, playing=None, *, decode=None):
         if not self.playlist:
             return
         seconds = max(0, min(self.recording.duration - 0.001, seconds))
@@ -1702,7 +1701,7 @@ class MainWindow(QMainWindow):
                 if not self.awaiting_media:
                     self.media_status(QMediaPlayer.MediaStatus.LoadedMedia)
                 return
-            self.seek_player(seconds)
+            self.seek_player(seconds if decode is None else decode)
             if playing:
                 self.player.play()
             else:
@@ -1741,10 +1740,11 @@ class MainWindow(QMainWindow):
         else:
             self.player.play()
 
-    def seek_to(self, seconds):
+    def seek_to(self, seconds, *, decode=None):
         if not self.playlist:
             return
         self.preview_mode = None
+        self.seek_decode = decode
         self.seek_target = max(0, min(self.recording.duration - 0.001, seconds))
         self.timeline.deselect_distant_keys(self.seek_target)
         self.timeline.position = self.seek_target
@@ -1766,7 +1766,7 @@ class MainWindow(QMainWindow):
 
     def flush_seek(self):
         if self.playlist:
-            self.set_source_position(self.seek_target)
+            self.set_source_position(self.seek_target, decode=self.seek_decode)
 
     def seek_by(self, delta):
         self.jump(self.cursor_time() + delta)
@@ -1776,19 +1776,19 @@ class MainWindow(QMainWindow):
             return
         self.player.pause()
         t = self.cursor_time()
-        frames = self.current_window.frames if self.current_window else ()
-        if not self.switching and not self.seek_timer.isActive():
+        frames = self.current_window.frames if self.current_window and not self.switching else ()
+        if self.paused_target is None and not self.seek_timer.isActive() and frames:
             frame = self.video.videoSink().videoFrame()
             if frame.isValid() and frame.startTime() >= 0:
                 t = self.window_offset + frame.startTime() / 1e6
-        index = bisect_right(frames, t + 0.0006) - 1 + direction
-        if 0 <= index < len(frames):
-            # Aim inside the frame. Qt rounds seeks to milliseconds and may
-            # otherwise present the preceding frame at an overlapping timestamp.
-            end = frames[index + 1] if index + 1 < len(frames) else frames[index] + 1 / self.fps
-            self.jump((frames[index] + end) / 2)
-        else:
-            self.jump(t + direction / self.fps)
+        target, decode = frame_step(frames, self.timeline.keys, t, direction, self.fps)
+        self.timeline.reveal(target)
+        self.seek_to(target, decode=min(self.recording.duration - 0.001, max(0, decode)))
+        key = next((k for k in self.timeline.keys if k[1] == target), None)
+        if key:
+            self.timeline.key_mode = True
+            self.timeline.key_anchor = key
+            self.timeline.selected_keys = {key}
 
     def position_changed(self, ms):
         if not self.recording:

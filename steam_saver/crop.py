@@ -396,7 +396,7 @@ class CropPanel(QWidget):
         if key and abs(key[0] - t) < 1e-6:
             return clip, key[0], key
         key = min(keys, key=lambda k: abs(k[0] - frame), default=None)
-        if key and abs(key[0] - frame) < 0.51 / w.fps:
+        if key and abs(key[0] - frame) < 1e-6:
             return clip, key[0], key
         return clip, frame, None
 
@@ -592,6 +592,10 @@ class CropPanel(QWidget):
             self.key_info.setText(info)
         else:
             self.forget_draft()
+        draft_key = self.draft[:2] if self.draft else None
+        if w.timeline.key_draft != draft_key:
+            w.timeline.key_draft = draft_key
+            w.timeline.update()
         if canvas.crop_aspect != ratio:
             canvas.crop_aspect = ratio
             canvas.update()
