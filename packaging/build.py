@@ -70,8 +70,7 @@ def windows_module(name):
     return file.endswith(('.dll', '.py')) and file not in ('pyside6qml.abi3.dll', 'opengl32sw.dll')
 
 
-def icon(dest):
-    from PIL import Image
+def render_icon(dest):
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtSvg import QSvgRenderer
 
@@ -79,7 +78,14 @@ def icon(dest):
     image.fill(0)
     with QPainter(image) as painter:
         QSvgRenderer(str(PACKAGE / 'assets/icon.svg')).render(painter)
-    image.save(str(BUILD / 'icon.png'))
+    if not image.save(str(dest)):
+        raise RuntimeError('Could not render the application icon')
+
+
+def icon(dest):
+    from PIL import Image
+
+    render_icon(BUILD / 'icon.png')
     with Image.open(BUILD / 'icon.png') as rendered:
         rendered.save(dest, format='ICO')
 
@@ -160,6 +166,7 @@ def linux():
         if 'licenses' in item.parts:
             shutil.copyfile(pyinstaller.locate_file(item), notices / ('PyInstaller-' + item.name))
     shutil.copyfile(PACKAGE / 'assets/icon.svg', payload / 'icon.svg')
+    render_icon(payload / 'icon.png')
     output = DIST / f'{NAME}-linux-x86_64.run'
     with output.open('wb') as stream:
         stream.write((HERE / 'linux.sh').read_bytes())
