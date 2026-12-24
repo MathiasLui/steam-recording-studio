@@ -129,7 +129,10 @@ class InteractionTests(unittest.TestCase):
         t.markers = [(50, 'Marker', 'Win'), (50, 'Screenshot', 'Still')]
         a, b = (0.5, 0.5, 1), (0.6, 0.5, 1)
         t.set_keys(
-            [Section(10, 20, keys=[(10, *a), (13, *a), (18, *b)]), Section(40, 60, keys=[(40, *b)])]
+            [
+                Section(10, 20, keys=[(10, *a), (13, 0.5 + 1e-12, 0.5, 1), (18, *b)]),
+                Section(40, 60, keys=[(40, *b), (44, 0.6, 0.5, 0.7)]),
+            ]
         )
         self.assertEqual(t.key_links, [(t.keys[0], t.keys[1])])
         image = t.grab().toImage()

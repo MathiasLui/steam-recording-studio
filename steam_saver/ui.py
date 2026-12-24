@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .audio import analyze
+from .clipboard import TimelineClipboard
 from .crop import CropPanel
 from .desktop import open_folder, open_terminal
 from .discovery import discover, parse_recording, read_markers
@@ -340,6 +341,7 @@ class MainWindow(QMainWindow):
         self.before = None
         self.valid_budget = True
         self.build_ui()
+        self.timeline_clipboard = TimelineClipboard(self)
         self.bindings = register(self)
         self.restore_settings()
         self.tour = Tour(self)
@@ -1195,6 +1197,7 @@ class MainWindow(QMainWindow):
         recording = item.data(Qt.ItemDataRole.UserRole)
         if self.recording is recording:
             return
+        self.timeline_clipboard.reset()
         self.save_edit()
         self.save_timer.stop()
         self.seek_timer.stop()
@@ -2306,7 +2309,11 @@ class MainWindow(QMainWindow):
         with self.changing():
             clip = self.edit.sections[index]
             moving = abs((clip.end - clip.start) - (b - a)) < 1e-8
-            self.edit.sections[index] = clip.piece(a, b, move=moving)
+            moved = clip.piece(a, b, move=moving)
+            self.edit.sections[index] = moved
+            if moving and not self.edit.manual:
+                self.edit.sections.sort(key=lambda section: section.start)
+                index = self.edit.sections.index(moved)
             self.focus_section(index)
 
     def populate_sections(self):

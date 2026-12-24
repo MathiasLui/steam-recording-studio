@@ -5,12 +5,13 @@ from bisect import bisect_right
 from itertools import pairwise
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .audio import columns
-from .edit import timecode
+from .edit import gaps, timecode
 from .handles import ResizeDrag
+from .placement import section_position
 
 CYAN = '#61dce7'
 GREEN = '#70e0b2'
@@ -117,6 +118,8 @@ class Timeline(QWidget):
         self.key_clips = []
         self.key_links = []
         self.key_draft = None
+        self.copy_bounds = None
+        self.copy_keys = ()
         self.selected_keys = set()
         self.key_anchor = None
         self.key_mode = False
@@ -164,7 +167,7 @@ class Timeline(QWidget):
             ((s.uid, a[0]), (s.uid, b[0]))
             for s in sections
             for a, b in pairwise(s.editable_keys)
-            if a[1:] == b[1:]
+            if all(math.isclose(x, y, abs_tol=1e-9) for x, y in zip(a[1:], b[1:]))
         ]
         self.selected_keys.intersection_update(self.keys)
         if self.key_anchor not in self.keys:
@@ -395,6 +398,29 @@ class Timeline(QWidget):
                     )
                 )
 
+        if self.copy_bounds or self.copy_keys:
+            self.paint_copy(p)
+
+    def paint_copy(self, p):
+        p.setClipRect(QRectF(18, OUTPUT - 1, self.width() - 36, HEIGHT + 2))
+        if self.copy_bounds:
+            a, b = self.copy_bounds
+            rect = QRectF(self.x(a), OUTPUT + 1, max(2, self.x(b) - self.x(a)), HEIGHT - 2)
+            p.fillRect(rect, QColor(39, 158, 127, 175))
+            p.setPen(QPen(QColor('#afffdd'), 1.5, Qt.DashLine))
+            p.drawRect(rect)
+            if rect.width() > 45:
+                p.setPen(Qt.white)
+                p.drawText(rect, Qt.AlignCenter, 'Copy')
+        p.setBrush(QColor('#ffdb42'))
+        p.setPen(QPen(QColor('#fffadd'), 1.5))
+        for t in self.copy_keys:
+            x, y = self.x(t), OUTPUT + HEIGHT - 9
+            p.drawLine(QPointF(x, OUTPUT), QPointF(x, y - 7))
+            p.drawPolygon(
+                QPolygonF([QPointF(x - 7, y), QPointF(x, y - 7), QPointF(x + 7, y), QPointF(x, y + 7)])
+            )
+
     def marker_at(self, x, y):
         if 18 <= y < 46:
             nearby = [
@@ -505,6 +531,9 @@ class Timeline(QWidget):
                 a, b = self.original
                 self.low = max((y for x, y in self.sections if y <= a), default=0)
                 self.high = min((x for x, y in self.sections if x >= b), default=self.duration)
+                if action == 'move':
+                    others = self.sections[:index] + self.sections[index + 1 :]
+                    self.move_spaces = list(gaps(others, 0, self.duration))
                 self.sectionSelected.emit(index)
                 self.original_keys = self.keys.copy()
                 self.original_links = self.key_links
@@ -599,8 +628,11 @@ class Timeline(QWidget):
                 centered,
             )
         elif self.drag == 'move':
-            delta = max(self.low - a, min(self.high - b, delta))
-            a, b = max(self.low, a + delta), min(self.high, b + delta)
+            if self.index >= 0:
+                a, b = section_position(self.move_spaces, b - a, a + delta) or self.original
+            else:
+                delta = max(self.low - a, min(self.high - b, delta))
+                a, b = max(self.low, a + delta), min(self.high, b + delta)
         else:
             a, b = sorted((self.anchor, self.time(self.last_x)))
             if b - a < 0.001:

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox, QPushButton
 
@@ -432,6 +432,42 @@ def exercise(window):
     assert window.edit.colors_at(20)['Gamma'] == 115
     assert window.edit.colors_at(85)['Gamma'] == 100
     assert window.export_settings().at(20).brightness == 10
+
+    def at_time(seconds):
+        return QPoint(round(timeline.x(seconds)), OUTPUT + 8)
+
+    window.pick_section(0)
+    timeline.set_zoom(1)
+    count = len(window.history)
+    QTest.keyClick(timeline, Qt.Key_D, Qt.ControlModifier)
+    assert timeline.copy_bounds == (45, 80) and window.edit.kept() == [(10, 45)]
+    QTest.mouseMove(timeline, at_time(4))
+    assert timeline.copy_bounds == (0, 10)
+    QTest.mouseClick(timeline, Qt.RightButton, pos=at_time(4))
+    assert timeline.copy_bounds is None and len(window.history) == count
+    QTest.keyClick(timeline, Qt.Key_D, Qt.ControlModifier)
+    QTest.keyClick(timeline, Qt.Key_Escape)
+    assert timeline.copy_bounds is None
+    QTest.keyClick(timeline, Qt.Key_D, Qt.ControlModifier)
+    QTest.mouseMove(timeline, at_time(60))
+    ghost = timeline.copy_bounds
+    assert abs(ghost[0] - 60) < 0.3 and ghost[1] - ghost[0] == 35
+    QTest.mouseClick(timeline, Qt.LeftButton, pos=at_time(60))
+    assert window.edit.kept() == [(10, 45), ghost] and timeline.active == 1
+    assert window.edit.sections[1].colors == {'Gamma': 115}
+    window.undo()
+    assert window.edit.kept() == [(10, 45)] and timeline.active == 0
+    QTest.keyClick(timeline, Qt.Key_C, Qt.ControlModifier)
+    QCursor.setPos(timeline.mapToGlobal(at_time(4)))
+    QTest.keyClick(timeline, Qt.Key_V, Qt.ControlModifier)
+    assert window.edit.kept() == [(0, 10), (10, 45)] and timeline.copy_bounds is None
+    QTest.mousePress(timeline, Qt.LeftButton, pos=at_time(4))
+    QTest.mouseMove(timeline, at_time(65))
+    QTest.mouseRelease(timeline, Qt.LeftButton, pos=at_time(65))
+    assert timeline.active == 1 and window.edit.sections[1].start > 45
+    window.undo()
+    window.undo()
+    assert window.edit.kept() == [(10, 45)]
     for lane in [DRAFT, OUTPUT]:
         start = QPoint(round(timeline.x(20)), lane + 10)
         before = len(window.history)
@@ -653,6 +689,23 @@ def exercise(window):
         assert isinstance(menu, MotionMenu), menu
         QTest.keyClick(menu, number)
 
+    click_key(0)
+    QTest.keyClick(timeline, Qt.Key_D, Qt.ControlModifier)
+    assert timeline.copy_keys and len(timeline.keys) == 2
+    QTest.mouseMove(timeline, at_time(21))
+    assert abs(timeline.copy_keys[0] - 21) < 0.1
+    QTest.mouseClick(timeline, Qt.LeftButton, pos=at_time(21))
+    assert len(timeline.keys) == 3 and timeline.selected_keys == {timeline.keys[1]}
+    assert timeline.key_links == [(timeline.keys[0], timeline.keys[1])]
+    window.undo()
+    assert len(timeline.keys) == 2
+    click_key(1)
+    QTest.keyClick(timeline, Qt.Key_C, Qt.ControlModifier)
+    QCursor.setPos(timeline.mapToGlobal(at_time(18)))
+    QTest.keyClick(timeline, Qt.Key_V, Qt.ControlModifier)
+    assert abs(timeline.keys[0][1] - 18) < 0.1 and len(timeline.keys) == 3
+    assert not timeline.copy_keys and not timeline.key_links
+    window.undo()
     click_key(1)
     assert motion.side == 'Before' and motion.isVisible()
     choose_easing(Qt.Key_4)
