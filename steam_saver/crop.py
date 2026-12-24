@@ -543,9 +543,9 @@ class CropPanel(QWidget):
             if self.draft:
                 frame, ratio = self.draft[2:]
             self.hint.setText(
-                'Drag outside the box or Alt+drag to draw. Resize any edge to change the whole export shape.'
+                'Draw outside the box or Alt+drag inside. Alt+drag an edge to resize from the center.'
                 if inside and canvas.free_crop
-                else 'Drag corners or edges to resize. Shift locks movement to one axis.'
+                else 'Alt+drag a grip to resize from the center. Shift locks movement to one axis.'
                 if inside
                 else 'Move the playhead inside this section.'
             )

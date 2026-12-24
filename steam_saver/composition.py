@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .edit import Layout, output_width, portrait_box
+from .handles import ResizeDrag
 from .widgets import ActionButton
 
 MODES = {'single': 'Single crop', 'overlay': 'Overlay', 'stack': 'Stacked', 'combined': 'Both'}
@@ -52,30 +53,44 @@ def clamp(value, low, high):
     return min(high, max(low, value))
 
 
-def resize(box, bounds, grip, delta, aspect):
-    """Resize around the opposite grip. An unlocked source box can have any shape."""
+def resize(box, bounds, grip, delta, aspect, *, centered=False, min_height=None, aspect_limits=None):
+    """Project the drag onto the active axes, keeping the opposite grip or center fixed."""
     sx, sy = grip
-    anchor = box.center() - QPointF(sx * box.width() / 2, sy * box.height() / 2)
-    room_x = bounds.right() - anchor.x() if sx > 0 else anchor.x() - bounds.left()
-    room_y = bounds.bottom() - anchor.y() if sy > 0 else anchor.y() - bounds.top()
-    if not sx:
+    ax, ay = (0, 0) if centered else grip
+    if centered:
+        delta = delta * 2
+    anchor = box.center() - QPointF(ax * box.width() / 2, ay * box.height() / 2)
+    room_x = bounds.right() - anchor.x() if ax > 0 else anchor.x() - bounds.left()
+    room_y = bounds.bottom() - anchor.y() if ay > 0 else anchor.y() - bounds.top()
+    if not ax:
         room_x = 2 * min(room_x, bounds.right() - anchor.x())
-    if not sy:
+    if not ay:
         room_y = 2 * min(room_y, bounds.bottom() - anchor.y())
     if aspect:
         dy = (sx * delta.x() * aspect + sy * delta.y()) / ((sx * aspect) ** 2 + sy**2)
-        h = clamp(box.height() + dy, max(10, 10 / aspect), min(room_y, room_x / aspect))
+        minimum = min_height if min_height is not None else max(10, 10 / aspect)
+        h = clamp(box.height() + dy, minimum, min(room_y, room_x / aspect))
         w = h * aspect
     else:
         w = clamp(box.width() + sx * delta.x(), 10, room_x) if sx else box.width()
         h = clamp(box.height() + sy * delta.y(), 10, room_y) if sy else box.height()
-    return QRectF(anchor.x() + (sx - 1) * w / 2, anchor.y() + (sy - 1) * h / 2, w, h)
+        if aspect_limits:
+            # Stay within the export ratios without moving the fixed grip.
+            low, high = aspect_limits
+            if sy:
+                h = clamp(
+                    h, (min(10, room_x) if sx else w) / high, min(room_y, (room_x if sx else w) / low)
+                )
+            if sx:
+                w = clamp(w, h * low, min(room_x, h * high))
+    return QRectF(anchor.x() + (ax - 1) * w / 2, anchor.y() + (ay - 1) * h / 2, w, h)
 
 
 class LayoutView(QWidget):
     def __init__(self, editor, output):
         super().__init__()
         self.editor = editor
+        self.resizing = ResizeDrag(self, self.apply_drag)
         self.output = output
         self.setMouseTracking(True)
         self.setMinimumSize(142 if output else 310, 190)
@@ -162,8 +177,11 @@ class LayoutView(QWidget):
                 self.origin = e.position()
                 self.original = self.detail_rect()
                 self.start = self.editor.active
+                if isinstance(self.action, tuple):
+                    self.resizing.begin(e.modifiers())
 
     def mouseReleaseEvent(self, e):
+        self.resizing.stop()
         self.origin = None
         self.unsetCursor()
 
@@ -186,8 +204,14 @@ class LayoutView(QWidget):
                     )
                 )
             return
-        rect = self.bounds()
         delta = e.position() - self.origin
+        if self.resizing.active:
+            self.resizing.update(delta, e.modifiers())
+        else:
+            self.apply_drag(delta)
+
+    def apply_drag(self, delta, centered=False):
+        rect = self.bounds()
         box = QRectF(self.original)
         layout = self.start
         if self.action == 'divide':
@@ -195,7 +219,7 @@ class LayoutView(QWidget):
             self.editor.set_active(replace(layout, share=clamp(share, 0.15, 0.8)))
             return
         if self.action == 'draw':
-            box = QRectF(self.origin, e.position()).normalized().intersected(rect)
+            box = QRectF(self.origin, self.origin + delta).normalized().intersected(rect)
             if min(box.width(), box.height()) < 8:
                 return
         elif self.action == 'move':
@@ -204,7 +228,8 @@ class LayoutView(QWidget):
             box.moveTop(clamp(box.top() + delta.y(), rect.top(), rect.bottom() - box.height()))
         else:
             aspect = box.width() / box.height() if self.output or layout.mode == 'stack' else None
-            box = resize(box, rect, self.action, delta, aspect)
+            minimum = max(10, 10 / aspect, rect.width() * 0.05 / aspect) if self.output else None
+            box = resize(box, rect, self.action, delta, aspect, centered=centered, min_height=minimum)
         x = max(0, (box.left() - rect.left()) / rect.width())
         y = max(0, (box.top() - rect.top()) / rect.height())
         w = min(1, box.width() / rect.width())
@@ -373,8 +398,8 @@ class LayoutDialog(QDialog):
         self.hint.setText(
             {
                 'single': 'The cyan frame follows your crop and keyframes. Use Frame crop in the editor to adjust it.',
-                'overlay': 'Draw around a detail in the source. Move or resize the gold box in either view.',
-                'stack': 'Draw around a detail in the source. Drag the gold divider to adjust the split.',
+                'overlay': 'Draw around a detail in the source. Alt+drag a gold grip in either view to resize from the center.',
+                'stack': 'Draw around a detail in the source. Alt+drag a grip to resize from the center. Drag the divider to adjust the split.',
             }[value.mode]
         )
         self.source.update()

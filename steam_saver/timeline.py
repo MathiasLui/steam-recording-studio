@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from .audio import columns
 from .edit import timecode
+from .handles import ResizeDrag
 
 CYAN = '#61dce7'
 GREEN = '#70e0b2'
@@ -17,6 +18,17 @@ GRIP = 14
 DRAFT = 78
 OUTPUT = 117
 HEIGHT = 32
+
+
+def resize_span(original, dx, left, low, high, minimum, centered):
+    a, b = original
+    if centered:
+        # Both ends stop as soon as either hits a boundary.
+        growth = min(a - low, high - b, max((minimum - (b - a)) / 2, -dx if left else dx))
+        return max(low, a - growth), min(high, b + growth)
+    if left:
+        return max(low, min(b - minimum, a + dx)), b
+    return a, min(high, max(a + minimum, b + dx))
 
 
 def draw_marker(p, x, y, kind):
@@ -72,6 +84,7 @@ class Timeline(QWidget):
         self.position = 0
         self.zoom = 1
         self.offset = 0
+        self.resizing = ResizeDrag(self, self.apply_drag)
         self.drag = None
         self.frame = 1 / 60
         self.precision = 1.0
@@ -414,6 +427,8 @@ class Timeline(QWidget):
         elif action != 'seek' and button == Qt.LeftButton:
             self.editStarted.emit()
             self.drag, self.index = action, index
+            if action in ('start', 'end'):
+                self.resizing.begin(event.modifiers())
             self.delta = 0
             self.original = self.working = self.selection if index < 0 else self.sections[index]
             self.low, self.high = 0, self.duration
@@ -472,7 +487,7 @@ class Timeline(QWidget):
                     timecode(self.time(x), True)
                     + '\n'
                     + (
-                        'Drag to move or resize. Shift for fine control'
+                        'Drag to move or resize. Alt resizes from the center. Shift for fine control'
                         if action != 'seek'
                         else 'Drag to scrub. Ctrl snaps to section edges. Shift+drag to select. Wheel to zoom'
                     )
@@ -496,17 +511,28 @@ class Timeline(QWidget):
             self.seek_scrub(event)
             return
         self.delta += dt
+        if self.resizing.active:
+            self.resizing.update(self.delta, event.modifiers())
+        else:
+            self.apply_drag(self.delta)
+
+    def apply_drag(self, delta, centered=False):
         a, b = self.original
-        minimum = min(self.frame, b - a)
-        if self.drag == 'start':
-            a = max(self.low, min(b - minimum, a + self.delta))
-        elif self.drag == 'end':
-            b = min(self.high, max(a + minimum, b + self.delta))
+        if self.drag in ('start', 'end'):
+            a, b = resize_span(
+                self.original,
+                delta,
+                self.drag == 'start',
+                self.low,
+                self.high,
+                min(self.frame, b - a),
+                centered,
+            )
         elif self.drag == 'move':
-            delta = max(self.low - a, min(self.high - b, self.delta))
+            delta = max(self.low - a, min(self.high - b, delta))
             a, b = max(self.low, a + delta), min(self.high, b + delta)
         else:
-            a, b = sorted((self.anchor, self.time(x)))
+            a, b = sorted((self.anchor, self.time(self.last_x)))
             if b - a < 0.001:
                 return
         self.working = a, b
@@ -533,6 +559,7 @@ class Timeline(QWidget):
             self.finish_drag()
 
     def finish_drag(self):
+        self.resizing.stop()
         if self.drag == 'key':
             if self.drag_started and self.key_shift:
                 self.keysMoved.emit(self.key_mapping, self.drag_key)
@@ -583,12 +610,15 @@ class Overview(QWidget):
     def __init__(self, timeline):
         super().__init__()
         self.timeline = timeline
+        self.resizing = ResizeDrag(self, self.apply_drag)
         timeline.viewChanged.connect(self.update)
         self.setFixedHeight(20)
         self.setMouseTracking(True)
         self.drag = None
         self.setAccessibleName('Timeline zoom and pan')
-        self.setToolTip('Drag edges to zoom. Drag the middle to pan. Right-click or double-click to fit')
+        self.setToolTip(
+            'Drag edges to zoom. Alt keeps the center fixed. Drag the middle to pan. Right-click or double-click to fit'
+        )
 
     def edges(self):
         t = self.timeline
@@ -654,6 +684,8 @@ class Overview(QWidget):
             t.update()
             self.drag = 'move'
         self.initial = t.offset, t.offset + t.span
+        if self.drag in ('left', 'right'):
+            self.resizing.begin(event.modifiers())
         self.setCursor(Qt.ClosedHandCursor if self.drag == 'move' else Qt.SizeHorCursor)
 
     def mouseMoveEvent(self, event):
@@ -668,15 +700,21 @@ class Overview(QWidget):
             min(0.5, t.precision / 10) if event.modifiers() & Qt.ShiftModifier else 1
         )
         dx = self.travel * t.duration / max(1, self.width() - 36)
-        a, b = self.initial
-        minimum = min(2, t.duration / 200)
-        if self.drag == 'left':
-            a = max(0, min(a + dx, b - minimum))
-        elif self.drag == 'right':
-            b = min(t.duration, max(a + minimum, b + dx))
+        if self.resizing.active:
+            self.resizing.update(dx, event.modifiers())
         else:
+            self.apply_drag(dx)
+
+    def apply_drag(self, dx, centered=False):
+        t = self.timeline
+        a, b = self.initial
+        if self.drag == 'move':
             dx = max(-a, min(t.duration - b, dx))
             a, b = a + dx, b + dx
+        else:
+            a, b = resize_span(
+                self.initial, dx, self.drag == 'left', 0, t.duration, min(2, t.duration / 200), centered
+            )
         t.offset = a
         t.zoom = max(1, t.duration / (b - a))
         t.viewChanged.emit()
@@ -689,6 +727,7 @@ class Overview(QWidget):
             event.ignore()
 
     def mouseReleaseEvent(self, event):
+        self.resizing.stop()
         self.timeline.hint.emit('')
         self.drag = None
         self.unsetCursor()
@@ -697,6 +736,7 @@ class Overview(QWidget):
         self.reset()
 
     def reset(self):
+        self.resizing.stop()
         self.drag = None
         self.timeline.set_zoom(1)
         self.unsetCursor()

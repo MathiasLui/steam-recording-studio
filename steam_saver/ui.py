@@ -1222,6 +1222,7 @@ class MainWindow(QMainWindow):
         self.platform_checks.set_checks([])
         self.hide_frame()
         self.timeline.active = -1
+        self.timeline.resizing.stop()
         self.timeline.drag = None
         self.analysis.set()
         self.timeline.peaks = None

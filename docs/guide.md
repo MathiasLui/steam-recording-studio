@@ -9,7 +9,7 @@ On first launch, **Quick tour** highlights six parts of the editor. Use **Back**
 1. Choose a recording. If the library is empty, click **+** above the search box and select a recording directory. The app looks for Steam DASH manifests and their matching audio and video fragments.
 2. Scrub on the blue track. Press **I** at the start of a moment and **O** at the end, or Shift+drag a range. The cyan bar shows your selection.
 3. Choose **Keep only** for your first clip. Select another moment and choose **Add section**. **Remove section** cuts out the selected time. The green track shows kept footage in source order. The **Kept** list sets the export order.
-4. Click a green section to reveal its grips. Drag its body to move it, or drag either grip to trim it. Hold Shift for finer control. The inner edge marks the boundary. A thumbnail appears while you drag.
+4. Click a green section to reveal its grips. Drag its body to move it, or drag either grip to trim it. Hold Shift for finer control. Hold **Alt** to trim both ends equally. The inner edge marks the boundary. A thumbnail appears while you drag.
 5. Use **Play edit** to check the joins. The **Excluded** tab lets you preview a join or restore a gap. **Reset edit** asks for confirmation before restoring the entire recording. You can undo it.
 6. Choose the export settings, check the destination and filename under **Save to**, then click **Export MP4**. Existing files are never overwritten.
 
@@ -112,9 +112,9 @@ Use **Stretch** above the player to change the shape of the whole picture. For e
 
 ### Choose a crop
 
-In **Crop**, click **Crop off** to turn cropping on or choose an **Export shape**. Fixed ratios include 9:16, 4:5, 1:1, 4:3 and 16:9. Choose **Custom…** to enter a ratio such as `3:2`. Choose **Freehand** to drag a new rectangle outside the current frame or hold Alt and drag anywhere on the picture. Drag an edge to change its width or height independently.
+In **Crop**, click **Crop off** to turn cropping on or choose an **Export shape**. Fixed ratios include 9:16, 4:5, 1:1, 4:3 and 16:9. Choose **Custom…** to enter a ratio such as `3:2`. Choose **Freehand** to drag a new rectangle outside the current frame or hold Alt and drag inside the frame, away from its grips. Drag an edge to change its width or height independently.
 
-One MP4 has one shape. Changing the ratio affects every section, even when a section is selected. Use **Entire recording** to set the default framing, or choose a section to override its position, zoom and layout. In **Frame crop**, drag the box to move it. Shift locks movement to one axis. Drag a grip or use the zoom slider to resize. **Center** repositions the frame. **Full size** fits the largest crop for the current layout.
+One MP4 has one shape. Changing the ratio affects every section, even when a section is selected. Use **Entire recording** to set the default framing, or choose a section to override its position, zoom and layout. In **Frame crop**, drag the box to move it. Shift locks movement to one axis. Drag a grip or use the zoom slider to resize. Hold **Alt** while dragging a grip to keep the center fixed. This also works on detail boxes and overlays. **Center** repositions the frame. **Full size** fits the largest crop for the current layout.
 
 ### Show a second detail
 
@@ -175,6 +175,8 @@ Gold diamonds mark Steam events. Violet cameras mark screenshots. Click either s
 Middle-click a section in the list or choose **Zoom to section** from its context menu to fit that section with a little room on either side.
 
 Hold **Ctrl** while dragging the playhead in the editor or fullscreen to snap to a nearby kept section start or end. **Ctrl+Left** and **Ctrl+Right** pause at the previous or next boundary in recording order. A shared cut counts once, even if you rearranged the sections.
+
+Hold **Alt** while dragging a handle on the selection, a section, a crop box or the timeline zoom bar. Both sides move equally until one reaches a boundary. Release **Alt** before the mouse button to return to a one-sided resize at the current pointer position.
 
 The slim bar above the ruler shows which part of the recording is visible. Drag its ends to zoom, drag its middle to pan, or right-click or double-click to fit the full recording. Middle-drag also pans the timeline and zoomed picture.
 

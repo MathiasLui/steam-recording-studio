@@ -19,8 +19,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .composition import draw_layout, resize
+from .composition import clamp, draw_layout, resize
 from .edit import Layout, output_width, portrait_box, timecode
+from .handles import ResizeDrag
 from .timeline import draw_marker
 from .widgets import ActionButton, icon, tool
 
@@ -51,6 +52,7 @@ class Canvas(QWidget):
         self.free_crop = False
         self.drawing = False
         self.edit_crop = False
+        self.resizing = ResizeDrag(self, self.resize_crop)
         self.drag_crop = False
         self.crop_handle = (0, 0)
         self.precision = 0.1
@@ -136,7 +138,10 @@ class Canvas(QWidget):
             return 0, 0
         return sx, sy
 
-    def crop_drag(self, delta, lock):
+    def resize_crop(self, delta, centered):
+        self.crop_drag(delta, lock=False, centered=centered)
+
+    def crop_drag(self, delta, lock, *, centered=False):
         dest = self.bounds()
         box = self.initial_box
         sx, sy = self.crop_handle
@@ -146,17 +151,20 @@ class Canvas(QWidget):
                 if min(box.width(), box.height()) < 8:
                     return
             else:
-                box = resize(box, dest, self.crop_handle, delta, None)
+                limits = (self.composition.main_aspect(0.1), self.composition.main_aspect(10))
+                box = resize(
+                    box, dest, self.crop_handle, delta, None, centered=centered, aspect_limits=limits
+                )
             ratio = box.width() / box.height()
             output_ratio = ratio * self.composition.main_rect()[3]
-            if not 0.1 <= output_ratio <= 10:
+            if self.drawing and not 0.1 <= output_ratio <= 10:
                 return
             center = box.center() - dest.topLeft()
             self.freeFrame.emit(
                 center.x() / dest.width(),
                 center.y() / dest.height(),
                 box.height() / min(dest.height(), dest.width() / ratio),
-                output_ratio,
+                clamp(output_ratio, 0.1, 10),
             )
             return
         dx, dy = delta.x(), delta.y()
@@ -174,19 +182,17 @@ class Canvas(QWidget):
                 self.axis = None
             center += QPointF(dx, dy)
         else:
-            # Project corner motion onto the diagonal. Edges resize around their midpoint.
             ratio = self.main_aspect
-            change = (dx * sx * ratio + dy * sy) / (sx * sx * ratio * ratio + sy * sy)
-            max_h = min(dest.height(), dest.width() / ratio)
-            limit = max_h
-            if sx:
-                room = dest.right() - box.left() if sx > 0 else box.right() - dest.left()
-                limit = min(limit, room / ratio)
-            if sy:
-                room = dest.bottom() - box.top() if sy > 0 else box.bottom() - dest.top()
-                limit = min(limit, room)
-            h = max(0.1 * max_h, min(h + change, limit))
-            center += QPointF(sx * ratio, sy) * ((h - box.height()) / 2)
+            box = resize(
+                box,
+                dest,
+                self.crop_handle,
+                delta,
+                ratio,
+                centered=centered,
+                min_height=0.1 * min(dest.height(), dest.width() / ratio),
+            )
+            center, h = box.center(), box.height()
         center -= dest.topLeft()
         self.cropChange.emit(
             center.x() / dest.width(),
@@ -209,10 +215,16 @@ class Canvas(QWidget):
             )
             if self.drag_crop:
                 self.crop_handle = self.grip(self.origin)
+                if any(self.crop_handle):
+                    self.resizing.begin(e.modifiers())
                 self.initial_box = self.crop_rect()
-                self.drawing = self.free_crop and (
-                    bool(e.modifiers() & Qt.AltModifier)
-                    or (not any(self.crop_handle) and not self.initial_box.contains(self.origin))
+                self.drawing = (
+                    self.free_crop
+                    and not any(self.crop_handle)
+                    and (
+                        bool(e.modifiers() & Qt.AltModifier)
+                        or not self.initial_box.contains(self.origin)
+                    )
                 )
                 self.axis = None
                 self.cropStart.emit()
@@ -228,12 +240,11 @@ class Canvas(QWidget):
             if (
                 self.edit_crop
                 and self.free_crop
-                and (
-                    e.modifiers() & Qt.AltModifier
-                    or (not (sx or sy) and not self.crop_rect().contains(e.position()))
-                )
+                and not (sx or sy)
+                and (e.modifiers() & Qt.AltModifier or not self.crop_rect().contains(e.position()))
             ):
                 self.setCursor(Qt.CrossCursor)
+                return
             elif sx or sy:
                 self.setCursor(
                     (Qt.SizeFDiagCursor if sx == sy else Qt.SizeBDiagCursor)
@@ -259,7 +270,10 @@ class Canvas(QWidget):
             self.setCursor(Qt.ClosedHandCursor)
             delta = e.position() - self.origin
             if self.drag_crop:
-                self.crop_drag(delta, bool(e.modifiers() & Qt.ShiftModifier))
+                if self.resizing.active:
+                    self.resizing.update(delta, e.modifiers())
+                else:
+                    self.crop_drag(delta, bool(e.modifiers() & Qt.ShiftModifier))
                 return
             self.pan += delta * (self.precision if e.modifiers() & Qt.ShiftModifier else 1)
             self.origin = e.position()
@@ -267,6 +281,7 @@ class Canvas(QWidget):
 
     def mouseReleaseEvent(self, e):
         if self.drag_crop:
+            self.resizing.stop()
             self.drag_crop = False
             self.cropEnd.emit()
         self.origin = None

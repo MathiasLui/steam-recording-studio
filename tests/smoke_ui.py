@@ -564,6 +564,12 @@ def exercise(window):
         QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, point.toPoint())
         QTest.mouseMove(canvas, point.toPoint() + delta / 2)
         QTest.mouseMove(canvas, point.toPoint() + delta)
+        if any(canvas.crop_handle):
+            normal = window.edit.crop
+            QTest.keyPress(window, Qt.Key_Alt)
+            assert window.edit.crop != normal
+            QTest.keyRelease(window, Qt.Key_Alt)
+            assert window.edit.crop == normal
         QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, point.toPoint() + delta)
         changed = window.edit.crop
         assert changed != original and len(window.history) == count + 1

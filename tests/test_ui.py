@@ -160,6 +160,19 @@ class InteractionTests(unittest.TestCase):
         self.assertAlmostEqual(
             output.detail_rect().width() / output.detail_rect().height(), 2.6, delta=0.1
         )
+        for view in (source, output):
+            before = view.detail_rect()
+            point = before.bottomRight().toPoint()
+            end = point - QPoint(10, 5)
+            QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, point)
+            QTest.mouseMove(view, end)
+            normal = view.detail_rect()
+            QTest.keyPress(dialog, Qt.Key_Alt)
+            self.assertLess(view.detail_rect().width(), normal.width())
+            self.assertEqual(view.detail_rect().center(), before.center())
+            QTest.keyRelease(dialog, Qt.Key_Alt)
+            self.assertEqual(view.detail_rect(), normal)
+            QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)
         dialog.modes['stack'].click()
         self.app.processEvents()
         drag(output, QPointF(output.bounds().center().x(), output.divider()), QPoint(0, -35))
@@ -368,6 +381,60 @@ class InteractionTests(unittest.TestCase):
         canvas.edit_crop = False
         self.assertAlmostEqual(canvas.bounds().width(), canvas.bounds().height())
 
+    def test_alt_resize_fixed_and_freehand_crops(self):
+        canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
+        canvas.resize(668, 388)
+        canvas.aspect = 4 / 3
+        canvas.edit_crop = True
+        canvas.show()
+        self.addCleanup(canvas.close)
+
+        def set_frame(x, y, size, ratio=1):
+            canvas.crop = x, y, size
+            canvas.crop_aspect = ratio
+
+        canvas.cropChange.connect(set_frame)
+        canvas.freeFrame.connect(set_frame)
+        for free in (False, True):
+            canvas.free_crop = free
+            set_frame(0.5, 0.5, 0.5)
+            box = canvas.crop_rect()
+            start = QPointF(box.right(), box.center().y()).toPoint()
+            end = start + QPoint(20, 0)
+            QTest.mousePress(canvas, Qt.LeftButton, Qt.AltModifier, start)
+            self.assertFalse(canvas.drawing)
+            QTest.mouseMove(canvas, end)
+            centered = canvas.crop_rect()
+            self.assertEqual(centered.center(), box.center())
+            self.assertAlmostEqual(centered.width(), box.width() + 40)
+            self.assertAlmostEqual(centered.height(), box.height() + (0 if free else 40))
+            QTest.keyRelease(self.timeline, Qt.Key_Alt)
+            self.assertAlmostEqual(canvas.crop_rect().left(), box.left())
+            self.assertAlmostEqual(canvas.crop_rect().width(), box.width() + 20)
+            QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, end)
+        inside = canvas.crop_rect().center().toPoint()
+        QTest.mousePress(canvas, Qt.LeftButton, Qt.AltModifier, inside)
+        self.assertTrue(canvas.drawing)
+        QTest.mouseRelease(canvas, Qt.LeftButton, Qt.AltModifier, inside)
+
+    def test_freehand_alt_drag_stops_at_aspect_limit(self):
+        canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
+        canvas.resize(668, 388)
+        canvas.crop = (0.5, 0.5, 0.5)
+        canvas.crop_aspect = 1
+        canvas.free_crop = canvas.edit_crop = True
+        canvas.initial_box = canvas.crop_rect()
+        canvas.crop_handle = (1, 0)
+        seen = []
+        canvas.freeFrame.connect(lambda *args: seen.append(args))
+        delta = QPointF(-canvas.initial_box.width() * 0.6, 0)
+        canvas.crop_drag(delta, False, centered=True)
+        self.assertAlmostEqual(seen[-1][0], 0.5)
+        self.assertAlmostEqual(seen[-1][-1], 0.1)
+        canvas.crop_drag(delta, False)
+        self.assertLess(seen[-1][0], 0.5)
+        self.assertAlmostEqual(seen[-1][-1], 0.4)
+
     def test_crop_resize_and_axis_lock(self):
         canvas = Canvas(QImage(640, 360, QImage.Format_RGB32))
         canvas.resize(668, 388)
@@ -413,6 +480,58 @@ class InteractionTests(unittest.TestCase):
         QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, QPoint(618, OUTPUT + 5))
         self.assertEqual(changes, [(1, 50, 70)])
         self.assertEqual(seeks, [50])
+
+    def test_alt_replays_selection_drag_without_moving_pointer(self):
+        t = self.timeline
+        start = QPoint(int(t.x(50)) + 6, DRAFT + 5)
+        end = start + QPoint(40, 0)
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(t, end)
+        self.assertEqual(t.selection, (25, 54))
+        QTest.keyPress(t, Qt.Key_Alt)
+        self.assertEqual(t.selection, (21, 54))
+        end += QPoint(10, 0)
+        QTest.mouseMove(t, end)
+        self.assertEqual(t.selection, (20, 55))
+        QTest.keyRelease(t, Qt.Key_Alt)
+        self.assertEqual(t.selection, (25, 55))
+        QTest.keyPress(t, Qt.Key_Alt)
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.AltModifier, end)
+        QTest.keyRelease(t, Qt.Key_Alt)
+        self.assertEqual(t.selection, (20, 55))
+
+    def test_alt_section_stops_at_neighbor_and_commits_once(self):
+        t = self.timeline
+        t.active = 1
+        changes = []
+        t.sectionChanged.connect(lambda *args: changes.append(args))
+        start = QPoint(int(t.x(60)) + 5, OUTPUT + 5)
+        end = start + QPoint(300, 0)
+        QTest.mousePress(t, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(t, end)
+        QTest.keyPress(t, Qt.Key_Alt)
+        self.assertEqual(t.sections[1], (20, 80))
+        QTest.keyRelease(t, Qt.Key_Alt)
+        self.assertEqual(t.sections[1], (40, 90))
+        self.assertFalse(changes)
+        QTest.mouseRelease(t, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertEqual(changes, [(1, 40, 90)])
+
+    def test_alt_overview_honors_minimum_and_restores_normal_zoom(self):
+        t = self.timeline
+        bar = Overview(t)
+        bar.resize(t.width(), 20)
+        bar.show()
+        self.addCleanup(bar.close)
+        end = QPoint(612, 10)
+        QTest.mousePress(bar, Qt.LeftButton, Qt.NoModifier, QPoint(12, 10))
+        QTest.mouseMove(bar, end)
+        QTest.keyPress(t, Qt.Key_Alt)
+        self.assertAlmostEqual(t.span, 0.5)
+        self.assertAlmostEqual(t.offset + t.span / 2, 50)
+        QTest.keyRelease(t, Qt.Key_Alt)
+        self.assertEqual((t.offset, t.span), (60, 40))
+        QTest.mouseRelease(bar, Qt.LeftButton, Qt.NoModifier, end)
 
     def test_grip_preserves_click_offset_and_shift_precision(self):
         t = self.timeline
