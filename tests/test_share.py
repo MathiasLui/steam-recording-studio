@@ -8,7 +8,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
 
 from steam_saver.destinations import Destinations, secret
-from steam_saver.share import ShareDialog
+from steam_saver.share import SettingsDialog, ShareDialog
 from steam_saver.webhook import request
 
 URL = 'https://discord.com/api/webhooks/123/' + 'example' * 6
@@ -60,6 +60,24 @@ class ShareTests(unittest.TestCase):
         self.file.write_bytes(b'changed')
         with self.assertRaises(ValueError):
             request(URL, self.file, self.identity)
+
+    @patch('steam_saver.share.request')
+    def test_configure_before_export(self, post):
+        app = QApplication.instance() or QApplication(['test', '-platform', 'offscreen'])
+        w = QWidget()
+        settings = SettingsDialog(w)
+        settings.show()
+        app.processEvents()
+        self.assertIsNone(settings.review)
+        settings.provider.setCurrentText('Fluxer')
+        url = URL.replace('discord.com', 'chat.example.org')
+        settings.url.insert(url)
+        settings.close_button.click()
+        share = ShareDialog(w, self.file)
+        self.assertEqual(share.provider.currentText(), 'Fluxer')
+        self.assertEqual(share.url.text(), url)
+        post.assert_not_called()
+        w.close()
 
     @patch('steam_saver.destinations.secret')
     def test_saved_destinations_and_session_paste(self, backend):

@@ -62,46 +62,43 @@ class VideoFile(QWidget):
             drag.exec(Qt.CopyAction)
 
 
-class ShareDialog(QDialog):
-    def __init__(self, w, path):
+class SettingsDialog(QDialog):
+    """Manage saved and session webhooks without contacting a posting service."""
+
+    def header(self, layout):
+        self.setWindowTitle('Settings')
+        title = QLabel('Discord and Fluxer webhooks')
+        title.setObjectName('title')
+        layout.addWidget(title)
+        layout.addWidget(QLabel('Choose a service and a destination to use after export.'))
+
+    def __init__(self, w):
         super().__init__(w)
-        self.setWindowTitle('Export complete')
         self.setMinimumWidth(440)
         self.resize(520, 310)
-        self.file = VideoFile(path)
         self.busy = False
-        info = path.stat()
-        self.identity = (info.st_size, info.st_mtime_ns, info.st_ino)
-        self.size = f'{info.st_size / 1e6:,.2f} MB'
+        self.review = None
+        self.toggle = None
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f'MP4   /   {self.size}      Drag the file into a chat or copy it.'))
-        layout.addWidget(self.file)
-        row = QHBoxLayout()
-        self.play_button = QPushButton('Play video')
-        for button, fn in [
-            (QPushButton('Copy file'), self.copy),
-            (self.play_button, self.play_video),
-            (QPushButton('Open folder'), lambda: open_folder(path.parent)),
-        ]:
-            button.clicked.connect(fn)
-            row.addWidget(button)
-        layout.addLayout(row)
-        toggle = self.toggle = QPushButton('Post to Discord or Fluxer…')
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+        self.header(layout)
         self.provider = QComboBox()
         self.provider.addItems(['Discord', 'Fluxer'])
         self.provider.setCurrentText(
             getattr(w, 'last_service', getattr(w, 'config', {}).get('platform', 'Discord'))
         )
-        layout.addWidget(toggle)
         self.options = QWidget()
         panel = QVBoxLayout(self.options)
         panel.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.options)
-        self.options.hide()
-        toggle.setCheckable(True)
-        toggle.toggled.connect(self.options.setVisible)
-        toggle.toggled.connect(self.fit)
+        if self.toggle:
+            layout.addWidget(self.toggle)
+            self.options.hide()
+            self.toggle.setCheckable(True)
+            self.toggle.toggled.connect(self.options.setVisible)
+            self.toggle.toggled.connect(self.fit)
         row = QHBoxLayout()
+        layout.addWidget(self.options)
         row.addWidget(self.provider)
         self.dest = QComboBox()
         self.dest.setMinimumContentsLength(12)
@@ -129,19 +126,18 @@ class ShareDialog(QDialog):
         self.save = QPushButton('Save as…')
         self.rename = QPushButton('Rename…')
         self.forget = QPushButton('Forget')
-        self.review = QPushButton('Review and post…')
-        self.review.setObjectName('primary')
         self.save.clicked.connect(self.name_destination)
         self.rename.clicked.connect(self.name_destination)
         self.forget.clicked.connect(self.remove)
-        self.review.clicked.connect(self.check)
         for control in self.save, self.rename, self.forget:
             row.addWidget(control)
         row.addStretch()
-        row.addWidget(self.review)
+        if self.review:
+            row.addWidget(self.review)
         panel.addLayout(row)
         help_label = QLabel(
-            'You’ll confirm the file and destination before posting. Save as stores a named URL in your system keyring.'
+            'Save as stores the URL in your system keyring. Unsaved URLs last until you quit. '
+            'You’ll confirm the file and destination before posting.'
         )
         help_label.setObjectName('subtitle')
         help_label.setWordWrap(True)
@@ -162,6 +158,8 @@ class ShareDialog(QDialog):
             except ValueError as error:
                 self.status.setText(str(error))
         self.provider.currentTextChanged.connect(self.refresh)
+        if not self.review:
+            self.provider.currentTextChanged.connect(lambda service: setattr(w, 'last_service', service))
         self.dest.activated.connect(self.select)
         self.refresh()
 
@@ -200,13 +198,15 @@ class ShareDialog(QDialog):
         self.dest.setToolTip(self.dest.currentText())
         self.url.setText(w.webhooks.get(service, '') if not uid else '')
         self.update_host()
-        self.review.setEnabled(not uid)
+        if self.review:
+            self.review.setEnabled(not uid)
         if uid:
 
             def loaded(url):
                 self.loaded = url
                 self.update_host()
-                self.review.setEnabled(True)
+                if self.review:
+                    self.review.setEnabled(True)
                 w.saved_ids[service] = uid
 
             self.run_action(lambda: self.store.get(uid), loaded)
@@ -276,9 +276,53 @@ class ShareDialog(QDialog):
     def update_host(self):
         try:
             host, _ = endpoint_for(self.loaded or self.url.text().strip(), self.provider.currentText())
-            self.host.setText('Host  ·  ' + host)
+            self.host.setText('Host: ' + host)
         except ValueError:
             self.host.clear()
+
+    def pending(self, value):
+        self.busy = value
+        self.options.setEnabled(not value)
+        self.close_button.setEnabled(not value)
+
+    def reject(self):
+        if not self.busy:
+            super().reject()
+
+
+class ShareDialog(SettingsDialog):
+    def __init__(self, w, path):
+        self.path = path
+        super().__init__(w)
+
+    def header(self, layout):
+        self.setWindowTitle('Export complete')
+        path = self.path
+        self.file = VideoFile(path)
+        info = path.stat()
+        self.identity = (info.st_size, info.st_mtime_ns, info.st_ino)
+        self.size = f'{info.st_size / 1e6:,.2f} MB'
+        layout.addWidget(QLabel(f'MP4   /   {self.size}      Drag the file into a chat or copy it.'))
+        layout.addWidget(self.file)
+        row = QHBoxLayout()
+        self.play_button = QPushButton('Play video')
+        for button, fn in [
+            (QPushButton('Copy file'), self.copy),
+            (self.play_button, self.play_video),
+            (QPushButton('Open folder'), lambda: open_folder(path.parent)),
+        ]:
+            button.clicked.connect(fn)
+            row.addWidget(button)
+        layout.addLayout(row)
+        self.toggle = QPushButton('Post to Discord or Fluxer…')
+        self.review = QPushButton('Review and post…')
+        self.review.setObjectName('primary')
+        self.review.clicked.connect(self.check)
+
+    def pending(self, value):
+        super().pending(value)
+        self.toggle.setEnabled(not value)
+        self.play_button.setEnabled(not value)
 
     def copy(self):
         QApplication.clipboard().setMimeData(self.file.mime())
@@ -302,15 +346,6 @@ class ShareDialog(QDialog):
             self.run_action(lambda: open_video(path), finish, 'Opening video…')
         else:
             finish(open_video(path))
-
-    def pending(self, value):
-        self.busy = value
-        for widget in self.toggle, self.options, self.close_button, self.play_button:
-            widget.setEnabled(not value)
-
-    def reject(self):
-        if not self.busy:
-            super().reject()
 
     def check(self):
         url = self.loaded or self.url.text().strip()
