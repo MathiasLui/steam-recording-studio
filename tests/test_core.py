@@ -742,6 +742,16 @@ class MediaIntegrationTests(unittest.TestCase):
         for stream in info['streams']:
             self.assertAlmostEqual(float(stream['duration']), 1.5, delta=0.05)
 
+    def test_fractional_rate_ends_on_cut(self):
+        source = self.playlist(self.recording(), 'fractional-cut')
+        out = self.root / 'fractional-cut.mp4'
+        export_video(Runner(), source, [(1, 1.55)], out, ExportSettings(fps=2.5))
+        info = ffprobe(['-select_streams', 'v', '-show_entries', 'packet=duration_time', str(out)])
+        durations = [float(p['duration_time']) for p in info['packets']]
+        self.assertEqual(len(durations), 2)
+        self.assertAlmostEqual(durations[0], 0.4, places=5)
+        self.assertAlmostEqual(durations[1], 0.15, places=5)
+
     def test_mixed_fps_and_sample(self):
         source = self.playlist(self.recording(), 'mixed-fps')
         parts = (Section(0, 1), Section(1, 1.5, speed=0.5, fps=10), Section(2, 3))

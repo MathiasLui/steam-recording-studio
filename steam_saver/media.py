@@ -506,7 +506,8 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
     args.extend(['-filter_threads', '3', '-t', f'{duration:.6f}', '-map', '0:v:0'])
     args.extend(settings.video_args(playlist.recording, start, trim))
     low, high = settings.fps_range(playlist.recording.fps)
-    slow = settings.output_fps(playlist.recording.fps) < PARTIAL_FRAME_FPS
+    fps = settings.output_fps(playlist.recording.fps)
+    slow = fps < PARTIAL_FRAME_FPS
     if low != high or slow:
         # Stream-copy concatenation needs identical MP4 time bases. Avoid
         # reordering delays that differ across the two sides of a rate change.
@@ -551,7 +552,10 @@ def encode_range(runner, playlist, start, duration, target, settings, progress=l
     if low != high or slow:
         args.extend(['-video_track_timescale', '1000000'])
     if slow:
-        args.extend(['-bsf:v', f"setts=duration='min(DURATION,round({duration:.6f}/TB)-PTS)'"])
+        # FFmpeg 6 can supply a zero packet duration here. Cap the last
+        # frame using the same sample rate as the fps filter instead.
+        interval = f'round(1/{fps:.8f}/TB)'
+        args.extend(['-bsf:v', f"setts=duration='min({interval},round({duration:.6f}/TB)-PTS)'"])
     args.extend(['-map_metadata', '-1', '-movflags', '+faststart', target])
     runner.run(args, duration, lambda r: report(2, r))
 
