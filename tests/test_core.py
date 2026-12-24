@@ -65,6 +65,38 @@ class PauseTests(unittest.TestCase):
 
 
 class EditTests(unittest.TestCase):
+    def test_crop_shape_sessions(self):
+        edit = Edit(10)
+        edit.portrait = True
+        edit.free_crop = True
+        edit.crop_aspect = 1.37
+        saved = json.loads(json.dumps(edit.to_dict()))
+        self.assertEqual(Edit.from_dict(10, saved), edit)
+        with self.assertRaises(ValueError):
+            Edit.from_dict(10, dict(saved, crop_aspect=0))
+        del saved['free_crop'], saved['crop_aspect']
+        legacy = Edit.from_dict(10, saved)
+        self.assertEqual(legacy.crop_aspect, 9 / 16)
+        self.assertFalse(legacy.free_crop)
+
+    def test_selection_export_preserves_order_settings_and_curve(self):
+        edit = Edit(30, cuts=[(10, 20)])
+        edit.sections.reverse()
+        first, last = edit.sections
+        first.speed = 2
+        first.sound = 'mute'
+        last.colors = {'Gamma': 135}
+        last.keys = [(0, 0.1, 0.5, 1), (9, 0.9, 0.5, 0.5)]
+        last.change_curve(0, 'both')
+        parts = edit.export_sections((5, 26))
+        self.assertEqual([s.bounds for s in parts], [(20, 26), (5, 10)])
+        self.assertEqual(ExportSettings(sections=tuple(parts)).duration, 8)
+        self.assertEqual(parts[0].sound, 'mute')
+        self.assertEqual(parts[1].colors, last.colors)
+        self.assertAlmostEqual(parts[1].framing(7, None)[0], last.framing(7, None)[0])
+        self.assertFalse(edit.export_sections((10, 20)))
+        self.assertEqual(edit.kept(), [(20, 30), (0, 10)])
+
     def test_portrait_layout_sessions(self):
         edit = Edit(10)
         legacy = edit.to_dict()
@@ -583,6 +615,21 @@ class MediaIntegrationTests(unittest.TestCase):
                 self.assertGreater(self.pixel(target, 0.2, f'crop=4:4:50:{y}')[channel], 210)
             if mode == 'overlay':
                 self.assertGreater(self.pixel(target, 0.2, 'crop=4:4:4:150')[0], 210)
+
+    def test_selected_crops_with_stretch(self):
+        source = self.playlist(self.recording(), 'selected-crops')
+        edit = Edit(3, cuts=[(1, 1.5)])
+        edit.sections[0].speed = 0.5
+        edit.sections[1].layout = Layout('combined')
+        parts = tuple(edit.export_sections((0.5, 2.5)))
+        for ratio, expected in [(1, (180, 180)), (1.5, (240, 160)), (0.8, (144, 180))]:
+            settings = ExportSettings(sections=parts, portrait=True, crop_aspect=ratio, aspect=4 / 3)
+            target = self.root / f'crop-{ratio}.mp4'
+            export_video(Runner(), source, [s.bounds for s in parts], target, settings)
+            info = ffprobe(['-show_entries', 'stream=width,height:format=duration', str(target)])
+            video = info['streams'][0]
+            self.assertEqual((video['width'], video['height']), expected)
+            self.assertAlmostEqual(float(info['format']['duration']), 2, delta=0.15)
 
     def test_portrait_path_and_sample(self):
         source = self.playlist(self.recording(), 'portrait')

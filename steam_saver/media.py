@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .discovery import Recording
-from .edit import Layout, Section, eased, output_width, portrait_box
+from .edit import Layout, Section, eased, output_width, portrait_box, sections_duration
 from .runtime import executable, subprocess_flags, tool_environment
 
 
@@ -56,8 +56,13 @@ def inspect_recording(recording):
 
         try:
             if track.kind == 'video':
-                data = fragment_probe(track.segments[0], 'stream=r_frame_rate,avg_frame_rate')
-                rate = data['streams'][0].get('avg_frame_rate', '60/1').split('/')
+                data = fragment_probe(
+                    track.segments[0], 'stream=r_frame_rate,avg_frame_rate,width,height'
+                )
+                stream = data['streams'][0]
+                track.width = track.width or stream.get('width', 0)
+                track.height = track.height or stream.get('height', 0)
+                rate = stream.get('avg_frame_rate', '60/1').split('/')
                 fps = float(rate[0]) / float(rate[1]) if float(rate[1]) else 60
             segment = track.segments[-1]
             data = fragment_probe(segment, 'packet=pts_time,duration_time')
@@ -177,6 +182,7 @@ class ExportSettings:
     clip: Section | None = None
     aspect: float = 0
     portrait: bool = False
+    crop_aspect: float = 9 / 16
     crop: tuple = (0.5, 0.5, 1.0)
 
     layout: Layout = field(default_factory=Layout)
@@ -188,14 +194,30 @@ class ExportSettings:
     def display_width(self, record):
         return output_width(record.video.height, self.aspect) if self.aspect else record.video.width
 
+    @property
+    def duration(self):
+        return sections_duration(self.sections)
+
+    def dimensions(self, record):
+        height = record.video.height
+        width = self.display_width(record)
+        if not width or not height:
+            return 0, 0
+        h = min(self.height or height, height)
+        ratio = self.crop_aspect if self.portrait else self.aspect or width / height
+        if self.portrait:
+            h = min(h, width / ratio)
+        h = max(2, int(h + 1e-8) // 2 * 2)
+        return output_width(h, ratio), h
+
     def framing_filter(self, record, start):
-        aspect = self.composition.main_aspect
+        aspect = self.composition.main_aspect(self.crop_aspect)
         width, height = self.display_width(record), record.video.height
         keys = self.clip.keys if self.clip else []
         if len(keys) < 2:
             frame = self.clip.framing(start, self.crop) if self.clip else self.crop
             x, y, w, h = portrait_box(width, height, frame, aspect)
-            return f'crop={round(w)}:{round(h)}:{round(x)}:{round(y)}:exact=1'
+            return f'crop={max(1, round(w))}:{max(1, round(h))}:{round(x)}:{round(y)}:exact=1'
 
         # perspective counts input frames from 1. Convert to source time after retiming.
         first = math.ceil(start * record.fps - 1e-5) / record.fps
@@ -291,7 +313,9 @@ class ExportSettings:
         main_h = height
         current = 'main'
         for i, layer in enumerate(layers):
-            region, (left, top, w, h) = layer.detail(self.display_width(record), record.video.height)
+            region, (left, top, w, h) = layer.detail(
+                self.display_width(record), record.video.height, self.crop_aspect
+            )
             x, y, rw, rh = map(round, region)
             ew, eh = max(2, 2 * round(w * width / 2)), max(2, 2 * round(h * height / 2))
             graph.append(
@@ -344,8 +368,7 @@ class ExportSettings:
                 )
         if self.portrait:
             framing = self.framing_filter(record, start)
-            h = int(min(height or source_height, self.display_width(record) * 16 / 9)) // 2 * 2
-            w = 2 * round(h * 9 / 32)
+            w, h = self.dimensions(record)
             if self.composition.mode == 'single':
                 filters.append(framing)
                 scale = f'scale={w}:{h}:flags=lanczos'

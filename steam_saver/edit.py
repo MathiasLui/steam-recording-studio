@@ -18,6 +18,20 @@ ASPECTS = {
 }
 
 
+CROP_ASPECTS = {'9:16': 9 / 16, '4:5': 4 / 5, '2:3': 2 / 3, '3:4': 3 / 4, **ASPECTS}
+
+
+def crop_ratio(value):
+    ratio = float(value)
+    if not 0.1 <= ratio <= 10:
+        raise ValueError('Invalid crop aspect ratio')
+    return ratio
+
+
+def sections_duration(sections):
+    return sum((s.end - s.start) / s.speed for s in sections)
+
+
 def output_width(height, aspect):
     return max(2, 2 * round(height * aspect / 2))
 
@@ -152,16 +166,15 @@ class Layout:
             region(result.second),
         )
 
-    @property
-    def main_aspect(self):
-        return (9 / 16) / (1 - self.share) if self.stacked else 9 / 16
+    def main_aspect(self, aspect):
+        return aspect / (1 - self.share) if self.stacked else aspect
 
-    def detail(self, width, height):
+    def detail(self, width, height, canvas_aspect=9 / 16):
         """Return the sampled pixel rectangle and its destination on a unit portrait canvas."""
         x, y, w, h = self.region
         x, y, w, h = x * width, y * height, w * width, h * height
         if self.stacked:
-            aspect = (9 / 16) / self.share
+            aspect = canvas_aspect / self.share
             cw, ch = min(w, h * aspect), min(h, w / aspect)
             return (x + (w - cw) / 2, y + (h - ch) / 2, cw, ch), (
                 0,
@@ -170,7 +183,7 @@ class Layout:
                 self.share,
             )
         left, top, size = self.inset
-        ratio = (9 / 16) * h / w
+        ratio = canvas_aspect * h / w
         dw = min(size, 1 / ratio)
         dh = dw * ratio
         return (x, y, w, h), (min(left, 1 - dw), min(top, 1 - dh), dw, dh)
@@ -293,7 +306,9 @@ class Edit:
     sections: list[Section]
     adjustments: dict
     manual: bool
-    portrait: bool
+    portrait: bool  # Legacy session flag for cropping at any ratio.
+    crop_aspect: float
+    free_crop: bool
     crop: tuple
     layout: Layout
 
@@ -303,6 +318,8 @@ class Edit:
         self.manual = False
         self.adjustments = DEFAULTS.copy()
         self.portrait = False
+        self.crop_aspect = 9 / 16
+        self.free_crop = False
         self.layout = Layout()
         self.crop = (0.5, 0.5, 1.0)
 
@@ -320,6 +337,18 @@ class Edit:
 
     def kept(self):
         return [s.bounds for s in self.sections]
+
+    def export_sections(self, selection=None):
+        """Intersect in source time while retaining list order and section settings."""
+        if selection is None:
+            return self.sections
+        start, end = selection
+        result = []
+        for section in self.sections:
+            a, b = max(start, section.start), min(end, section.end)
+            if b - a >= 0.001:
+                result.append(section if (a, b) == section.bounds else section.piece(a, b))
+        return result
 
     def excluded(self):
         return list(gaps(self.kept(), 0, self.duration))
@@ -371,7 +400,7 @@ class Edit:
 
     @property
     def output_duration(self):
-        return sum((s.end - s.start) / s.speed for s in self.sections)
+        return sections_duration(self.sections)
 
     def to_dict(self):
         return {
@@ -381,6 +410,8 @@ class Edit:
             'manual': self.manual,
             'adjustments': self.adjustments,
             'portrait': self.portrait,
+            'crop_aspect': self.crop_aspect,
+            'free_crop': self.free_crop,
             'crop': self.crop,
             'layout': asdict(self.layout),
         }
@@ -406,6 +437,8 @@ class Edit:
 
         edit.manual = bool(saved.get('manual'))
         edit.portrait = bool(saved.get('portrait'))
+        edit.crop_aspect = crop_ratio(saved.get('crop_aspect', 9 / 16))
+        edit.free_crop = bool(saved.get('free_crop'))
         edit.crop = frame(saved.get('crop', edit.crop))
         edit.layout = Layout.read(saved.get('layout', {}))
         edit.sections = []
