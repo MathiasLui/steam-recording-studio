@@ -21,12 +21,7 @@ jobs:
           python-version: '3.13'
       - name: Check release tag
         if: github.event_name == 'push'
-        run: |
-          version=$(python -c 'from steam_saver import __version__; print(__version__)')
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Expected v$version, got $GITHUB_REF_NAME"
-            exit 1
-          fi
+        run: python packaging/publish.py --check-tag "$GITHUB_REF_NAME"
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -72,6 +67,9 @@ jobs:
         with:
           name: installers
           path: dist
+      - name: Check PowerShell release command
+        shell: pwsh
+        run: ./release.ps1 --help
       - name: Test installed Windows runtime, playback, export and uninstall
         shell: pwsh
         run: |
@@ -104,6 +102,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: installers
@@ -111,4 +112,7 @@ jobs:
       - name: Publish tested installers
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Steam Recording Studio $GITHUB_REF_NAME" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md"

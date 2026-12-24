@@ -2,17 +2,24 @@
 
 Both installers build on x86-64 Linux. The Linux installer bundles the Python and Qt runtime with PyInstaller. The Windows build uses NSIS, the Windows embeddable Python distribution and Windows Qt wheels. The build verifies those Windows downloads against pinned SHA-256 digests. Both installers are unsigned. The optional FFmpeg command-line download happens on the user's machine.
 
-## Choose a version
+## Publish to GitHub
 
-The version in [steam_saver/__init__.py](steam_saver/__init__.py) drives the UI, filenames and tag check. For a new release, set `__version__` to three numbers such as `0.4.4`, update the installer examples in the README and commit the changes. Skip this step to build a version already committed. Run all commands from the repository root.
+Keep [docs/releases/next.md](docs/releases/next.md) up to date as changes land. Keep both **Features** and **Bug fixes** headings. Add Markdown bullets for users. If a section has no entries, write “None this time.” Check the [README](README.md) and [guide](docs/guide.md) before publishing.
 
-```bash
-git add steam_saver/__init__.py README.md
-git commit -m "Prepare version 0.4.4"
-git status --short
-```
+Commit the work on `main` and check that GitHub is your `origin`. Configure your Git author name and email before publishing. Leave [the current version](steam_saver/__init__.py) unchanged. The commands below use Git and Python 3.11+ and work from the repository root.
 
-Check that the intended changes are committed and the working tree is clean. Use a fresh version for each publication. Leave published tags in place.
+| Action | Bash | PowerShell |
+| --- | --- | --- |
+| Preview | `bash release.sh minor` | `.\release.ps1 minor` |
+| Publish after review | `bash release.sh minor --publish` | `.\release.ps1 minor --publish` |
+
+Choose `patch`, `minor`, `major` or the exact corresponding version. For example, after `v0.5.0` the choices are `0.5.1`, `0.6.0` and `1.0.0`. The preview reads the remote and prints the target version and release notes without writing anything. A dirty checkout, missing notes, conflicting tag, stale main branch or unexpected version stops the command.
+
+With `--publish`, the script updates the version, archives the notes as `docs/releases/vX.Y.Z.md`, resets the draft and commits those files. Git [pushes main and the tag together](https://git-scm.com/docs/git-push#Documentation/git-push.txt---atomic). If the push is rejected, inspect the local commit and the remote. After resolving the issue, rerun the same command to retry that commit. Never move a published tag.
+
+The [Build installers workflow](.github/workflows/release.yml) checks the version and notes, builds both installers on Linux and tests the Windows package on a Windows runner. After the tests pass it publishes the installers and checksums with the archived Markdown as [the release description](https://cli.github.com/manual/gh_release_create). Follow progress under **Actions**. Editing an archived file later does not change an existing GitHub release.
+
+For a test build, choose **Actions → Build installers → Run workflow** and select a branch. Download the **installers** artifact from the completed run. Manual runs skip publication.
 
 ## Local build
 
@@ -45,21 +52,6 @@ bash packaging/release.sh native
 ```
 
 For just one installer, use `bash packaging/release.sh linux` or `bash packaging/release.sh windows` in that environment. After building both from the same commit, `bash packaging/release.sh bundle` creates the source ZIP and checksums.
-
-## GitHub
-
-With GitHub configured as `origin`, run these commands from a clean, committed `main` branch. Check that the version is new before creating the tag.
-
-```bash
-git push origin main
-tag=$(python3 -c 'from steam_saver import __version__; print("v" + __version__)')
-git tag "$tag"
-git push origin "refs/tags/$tag"
-```
-
-The [Build installers workflow](.github/workflows/release.yml) starts on the tag push. It checks the version, builds both installers on Linux, tests the Windows package on a Windows runner and publishes the installers and checksums to GitHub Releases. You can skip the local build.
-
-For a test build, choose **Actions → Build installers → Run workflow** and select a branch. Download the **installers** artifact from the completed run. The release job is skipped for manual runs.
 
 ## GitLab
 
