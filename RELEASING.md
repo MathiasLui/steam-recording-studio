@@ -6,6 +6,8 @@ Both installers build on x86-64 Linux. The Linux installer bundles the Python an
 
 Keep [docs/releases/next.md](docs/releases/next.md) up to date as changes land. Keep both **Features** and **Bug fixes** headings. To reserve the draft for a specific version, put `<!-- Release v0.6.0 -->` on the first line with the intended tag. The script will reject a different version. Add Markdown bullets for users. If a section has no entries, write “None this time.” Check the [README](README.md) and [guide](docs/guide.md) before publishing.
 
+Before publishing, compare the finished editor with the previous public release. List only changes people will notice when upgrading. Include a bug fix only if the bug affected the previous release. Describe a new feature once, leaving out problems found and fixed while developing it.
+
 Commit the work on `main` and check that GitHub is your `origin`. Configure your Git author name and email before publishing. Leave [the current version](steam_saver/__init__.py) unchanged. The commands below use Git and Python 3.11+ and work from the repository root.
 
 | Action | Bash | PowerShell |
